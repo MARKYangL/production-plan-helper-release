@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "生产计划组别统计",
+  "version": "2.18.1",
+  "description": "读取生产计划并按订单数统计，可批量继续打印并下载勾选的生产稿件。",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "tabs",
+    "downloads",
+    "nativeMessaging",
+    "alarms",
+    "notifications"
+  ],
+  "optional_host_permissions": [
+    "https://*.haoyipod.com/*"
+  ],
+  "action": {
+    "default_title": "生产计划组别统计",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "icons": {
+    "48": "icon48.png",
+    "128": "icon128.png"
+  }
+}

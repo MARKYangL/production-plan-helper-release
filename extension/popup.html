@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>生产计划组别统计</title>
+  <style>
+    body { width: 460px; margin: 0; padding: 12px 14px; font: 14px Arial, "Microsoft YaHei", sans-serif; color: #243247; }
+    h1 { margin: 0; font-size: 17px; }
+    .top { display:flex; align-items:center; justify-content:space-between; margin-bottom:6px; }
+    .icon-btn { width:24px; height:24px; padding:0; border-radius:50%; background:#e8edf3; color:#24476b; font-weight:bold; }
+    #help { background:#f6f8fb; border-radius:5px; padding:8px 10px; margin-bottom:6px; }
+    #help ol { margin:4px 0 0; padding-left:18px; }
+    .row { display:flex; gap:6px; margin:8px 0; }
+    .row button { white-space:nowrap; }
+    .row .grow { flex:1; }
+    button.primary { font-weight:bold; }
+    .top-tools { display:flex; align-items:center; gap:6px; }
+    .top-tools #read { padding:6px 12px; }
+    .menu-wrap { position:relative; }
+    .menu { position:absolute; right:0; top:30px; z-index:10; display:flex; flex-direction:column; min-width:140px; background:#fff; border:1px solid #d9e0e8; border-radius:6px; box-shadow:0 4px 14px rgba(36,50,71,.15); padding:4px; }
+    .menu[hidden] { display:none; }
+    .menu button { background:transparent; color:#243247; text-align:left; padding:7px 10px; }
+    .menu button:hover:not(:disabled) { background:#eef4fa; }
+    #status { margin:2px 0 6px; }
+    .ctl { display:flex; align-items:flex-start; gap:8px; margin:8px 0; }
+    .ctl .label { flex:0 0 44px; padding-top:7px; color:#8a95a5; font-size:12px; text-align:right; }
+    .chips { display:flex; gap:6px; flex-wrap:wrap; }
+    .chips button { padding:6px 10px; }
+    .ops { flex:1; display:grid; grid-template-columns:repeat(3, 1fr); gap:6px; }
+    .ops button { white-space:nowrap; }
+    .ops .split-box { grid-column:span 1; }
+    .ops .wide { grid-column:1 / -1; }
+    .ops .split-box button { flex:1; }
+    .hint, #status { color: #5c6878; font-size: 12px; line-height: 1.5; }
+    .actions { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+    button { border: 0; border-radius: 5px; padding: 8px 10px; cursor: pointer; background: #24476b; color: white; }
+    button.secondary { background: #e8edf3; color: #243247; }
+    button:disabled { opacity: .55; cursor: default; }
+    #summary { display: none; }
+    .bar { display:flex; justify-content:space-between; align-items:center; background:#eef4fa; padding:9px 10px; border-radius:5px; font-weight:bold; margin:6px 0 8px; }
+    .bar b { font-variant-numeric:tabular-nums; }
+    #groups { max-height: 390px; overflow: auto; border-top:1px solid #d9e0e8; }
+    .group { padding:8px 4px; border-bottom:1px solid #e5e9ef; }
+    .group-head { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+    .group label { display:flex; align-items:center; gap:8px; cursor:pointer; }
+    .group-tools { display:flex; align-items:center; gap:8px; flex-shrink:0; white-space:nowrap; }
+    .group label > span { white-space:nowrap; }
+    .group-tools button { padding:5px 7px; }
+    .file-list { display:none; margin:7px 0 0 24px; border-left:2px solid #d9e0e8; padding-left:8px; }
+    .file-row { display:flex; justify-content:space-between; align-items:center; gap:8px; padding:4px 2px; color:#4b596c; font-size:12px; }
+    .file-row .qty { white-space:nowrap; flex-shrink:0; }
+    .file-row.saved .file-title { color:#8a95a5; }
+    .file-row label { gap:6px; }
+    .qty { font-variant-numeric:tabular-nums; }
+    .warning { color:#9b4c00; }
+    .todo { margin:10px 0; padding:6px 8px; border-radius:5px; background:#fdecea; border:1px solid #f5c2bd; }
+    .todo.done { background:#e9f6ec; border-color:#b9e0c2; }
+    #unprintedTitle { display:flex; justify-content:space-between; align-items:center; font-weight:bold; color:#b3261e; cursor:pointer; user-select:none; }
+    #unprintedTitle .toggle { font-weight:normal; font-size:12px; color:#7a1c14; }
+    .todo.open #unprintedTitle { margin-bottom:6px; }
+    .todo.done #unprintedTitle { color:#1e7b34; cursor:default; }
+    .todo:not(.open) #unprintedList, .todo.done #unprintedList { display:none; }
+    #unprintedList { max-height:240px; overflow:auto; display:flex; flex-direction:column; gap:4px; }
+    .todo-item { text-align:left; background:#fff; color:#243247; border:1px solid #f0c4bf; padding:5px 7px; font-size:12px; }
+    .todo-item:hover { background:#fff6f5; }
+    .todo-group { display:flex; justify-content:space-between; align-items:center; text-align:left; background:#f8d7d3; color:#7a1c14; font-weight:bold; padding:6px 8px; }
+    .todo-group:hover { background:#f3c6c1; }
+    .todo-count { font-weight:normal; font-size:12px; }
+    .todo-all { margin-top:4px; background:#b3261e; color:#fff; }
+    .todo-files { display:flex; flex-direction:column; gap:4px; margin:0 0 4px 12px; }
+    .badge { display:none; white-space:nowrap; margin-left:4px; padding:1px 6px; border-radius:9px; background:#d93025; color:#fff; font-size:11px; }
+    .print-mark { margin-left:4px; white-space:nowrap; font-size:11px; }
+    .mark-todo { color:#d93025; font-weight:bold; }
+    .mark-done { color:#1e7b34; }
+    .mark-unknown { color:#9b4c00; }
+    #roundsPanel { margin:8px 0; padding:8px 10px; border:1px solid #d9e0e8; border-radius:5px; background:#fafbfd; font-size:12px; }
+    #roundsPanel .round { padding:5px 0; border-bottom:1px dashed #e1e6ee; }
+    #roundsPanel .round:last-of-type { border-bottom:0; }
+    #roundsPanel .round-head { display:flex; justify-content:space-between; font-weight:bold; cursor:pointer; }
+    #roundsPanel .round-files { display:none; margin:4px 0 0 10px; color:#5c6878; }
+    #roundsPanel .round.open .round-files { display:block; }
+    #roundsPanel .rounds-tools { display:flex; justify-content:space-between; align-items:center; margin-top:6px; }
+    button.danger { background:#fbe9e7; color:#b3261e; }
+    #splitPanel { margin:8px 0; padding:8px 10px; border:1px solid #c9d8ea; border-radius:5px; background:#f4f8fd; font-size:12px; }
+    #splitPanel .split-title { display:flex; justify-content:space-between; align-items:center; font-weight:bold; margin-bottom:6px; }
+    .split-box { display:inline-flex; }
+    .split-box select { border:1px solid #24476b; border-right:0; border-radius:5px 0 0 5px; padding:0 4px; color:#24476b; background:#fff; font-size:13px; }
+    .split-box button { border-radius:0 5px 5px 0; }
+    #splitPanel .people { display:flex; flex-wrap:wrap; gap:8px; }
+    #splitPanel .person { flex:1 1 calc(50% - 4px); box-sizing:border-box; min-width:0; background:#fff; border:1px solid #d9e0e8; border-radius:5px; padding:6px 8px; }
+    #splitPanel .person h3 { margin:0 0 4px; font-size:13px; display:flex; justify-content:space-between; }
+    #splitPanel .line { display:flex; justify-content:space-between; gap:6px; padding:2px 0; }
+    #splitPanel .line .cut { color:#b3261e; font-size:11px; }
+    #splitPanel .person button { width:100%; margin-top:6px; padding:5px; }
+    #splitPanel .split-note { margin-top:6px; color:#5c6878; }
+
+    /* 布局（颜色和样式在 theme.css） */
+    #status { white-space:pre-line; }
+    .status-wrap { display:flex; align-items:flex-start; gap:6px; margin:2px 0 6px; }
+    .status-wrap #status { flex:1; margin:0; min-width:0; }
+    #status.clamp { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
+    #stopWait { white-space:nowrap; flex-shrink:0; font-size:12px; }
+    h1 { white-space:nowrap; }
+    .top { gap:8px; }
+    .top-tools button { white-space:nowrap; }
+    .file-row { user-select:none; cursor:default; }
+    #groups { max-height:none; overflow:visible; }
+  </style>
+  <link rel="stylesheet" href="theme.css">
+</head>
+<body>
+  <div class="top">
+    <h1>生产计划组别统计</h1>
+    <div class="top-tools">
+      <button id="read" class="primary">统计当前日期</button>
+      <button id="watchBtn" type="button" title="打开“盯新计划”页面：选几个组，插件每分钟刷新计划页面，有新的计划就自动下载">盯新计划</button>
+      <div class="menu-wrap">
+        <button id="moreBtn" class="icon-btn" type="button" title="更多">⋯</button>
+        <div id="moreMenu" class="menu" hidden>
+          <button id="zhuanps" type="button" title="把下载好的计划压缩包按组解压到“提前打印+日期”文件夹，再用 Photoshop 转PS">手动整理转PS</button>
+          <button id="autoZhuanps" type="button" title="点“下载”后，压缩包都下完了就自动整理转PS">下载完自动整理转PS</button>
+          <button id="leaveReminder" type="button" title="关网页（或后台里的“生产计划”标签）时，如果还有计划没点“继续打印”就提醒">关网页时提醒没点继续打印的</button>
+          <button id="rounds" type="button" disabled>轮次记录 / 撤销</button>
+          <button id="helperCheck" type="button" title="检查本地助手、下载文件夹、Photoshop 是否正常">本地助手自检</button>
+          <button id="checkUpdate" type="button" title="有新版会自动换上；也可以点这里马上看一次">检查更新</button>
+          <button id="helpBtn" type="button">使用说明</button>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div id="help" class="hint" hidden>
+    <ol>
+      <li>在官网选好日期并搜索，打开扩展会自动统计；页面变了点右上角“重新统计”。</li>
+      <li><b>选择</b>：统计后默认不勾。先选范围（未打印 = 还显示“继续打印”的，保存过的也算 / 未保存 / 全部），再点组名前的勾选框勾这个组、或点“全选”勾整页；只会勾范围里的计划。组里已勾了计划时，再点一下勾选框就整组取消。</li>
+      <li><b>对已选</b>：继续打印、下载、补图、导出Excel、保存本轮、分配，都只处理勾选的计划。</li>
+      <li><b>打印并下载</b>：一个按钮走完“继续打印 → 下载 → 整理转PS”，只确认一次；已打印过的自动跳过打印。</li>
+      <li>订单列表尾号补全：在网站的「订单列表」页面，「生产订单号」框里输后 4 位（在最近几天生产计划的订单里找）或后 8 位（在近 15 天所有单里找），下面弹出对得上的单。回车：填好并搜索；点右边的「下载稿件」（或 Shift+回车）：直接把这一单的生产稿件下到「下载\补图\按生产单号_日期」。</li>
+      <li>补图：下载勾选计划里所有“生产中”订单的生产稿件，存在“下载/补图/日期/计划名”。</li>
+      <li>分配：选 2 人或 3 人，按件数均分，尽量整组；分好后可“只勾选人员X的”再打印或下载。</li>
+      <li>保存本轮后，之后统计会默认不勾这些计划；点错了在“⋯ → 轮次记录”里撤销。</li>
+      <li>整理转PS：插件点“下载”后，点过下载的压缩包都下完会自动整理转PS（可在“⋯”菜单关掉）：按组解压到“下载\提前打印+日期”，再用 Photoshop 转PS。转的时候这里显示进度，转完右下角通知；这时又有压缩包下完会排队再整理一次。也可以在“⋯”菜单里点“手动整理转PS”。第一次用前，打开插件文件夹里的 local_helper，双击“安装本地助手.bat”。</li>
+      <li>展开组后，<b>双击某个计划</b>会跳到网页上的这个计划（闪红框）；重新打开插件时，刚才的勾选还在。</li>
+      <li>关网页提醒：关掉后台里的“生产计划”标签时，如果还有计划没点“继续打印”（或正在盯新计划），会列出来让你确认；直接关浏览器标签页或刷新时，浏览器会问“离开此网站？”，同时右下角弹通知列出没点的计划。可在“⋯”菜单关掉。</li>
+      <li>下载时如果网站提示「稿件未生成」（计划还在制作），插件会关掉提示（不会点继续），每分钟自动再试，好了马上打包下载，最多等 90 分钟；不想等了点提示旁边的「停止等待」。等的时候别关计划页面。</li>
+      <li><b>盯新计划</b>：点右上角「盯新计划」进入单独的页面，选要等的组，点「开始盯」，有新计划会自动下载，还可以同时点「继续打印」、导出这批的件数 Excel。详细说明在那个页面里。</li>
+      <li><b>自动更新</b>：插件每小时看一次有没有新版，有就下载好，等没在打印、下载、整理转PS、盯新计划时自动换上，换好右下角通知，再把公司网页按 F5 刷新一次。想马上更新就点“⋯ → 检查更新”。新版跑不起来会自动换回旧版。</li>
+      <li>红框是本页还没点“继续打印”的计划，展开后可定位或“本页全部继续打印”。</li>
+    </ol>
+  </div>
+  <div class="status-wrap"><div id="status" role="status" class="clamp">等待读取生产计划页面。</div><button id="statusToggle" type="button" hidden>展开 ▾</button><button id="stopWait" type="button" class="secondary" hidden>停止等待</button></div>
+  <div id="roundsPanel" hidden></div>
+  <section id="summary">
+    <div class="bar"><span id="date"></span><span>已选 <b id="pickedCount">0</b> 个计划 · <b id="total">0</b> 件</span></div>
+    <div class="ctl">
+      <span class="label">选择</span>
+      <div class="chips scope" title="点组名前的勾选框或“全选”时，只勾这个范围里的计划">
+        <button type="button" data-scope="todo">未打印</button>
+        <button type="button" data-scope="unsaved">未保存</button>
+        <button type="button" data-scope="all">全部</button>
+      </div>
+      <button id="all" class="secondary">全选</button>
+      <button id="none" class="secondary">清空</button>
+    </div>
+    <div class="ctl">
+      <span class="label">对已选</span>
+      <div class="ops">
+        <button id="printAndDownload" class="wide" disabled title="对勾选的计划先逐个点“继续打印”，再下载，下完自动整理转PS；只问一次">打印并下载（0）</button>
+        <button id="continuePrint" disabled title="只对勾选的、还显示“继续打印”的计划逐个点击">继续打印（0）</button>
+        <button id="downloadPlans" disabled>下载（0）</button>
+        <button id="reprint" disabled title="为勾选的计划下载所有“生产中”订单的生产稿件">补图（0）</button>
+        <button id="export" disabled title="把勾选的计划按组导出成 Excel 件数表">导出Excel</button>
+        <button id="save" class="secondary" disabled>保存本轮</button>
+        <span class="split-box"><select id="splitN" title="分给几个人">
+          <option value="2">2人</option><option value="3">3人</option>
+        </select><button id="split" title="把勾选的计划按件数均分，尽量整组分配">分配</button></span>
+      </div>
+    </div>
+    <div id="splitPanel" hidden></div>
+    <div id="unprinted" class="todo">
+      <div id="unprintedTitle"></div>
+      <div id="unprintedList"></div>
+    </div>
+    <div id="groups"></div>
+  </section>
+  <script src="plan_reader.js"></script>
+  <script src="xlsx.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

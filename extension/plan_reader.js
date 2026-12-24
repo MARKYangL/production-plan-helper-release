@@ -1,0 +1,95 @@
+// 读取生产计划页面：每个计划的标题、订单数、打印/下载按钮状态和所属组。
+// 在网页里运行（chrome.scripting.executeScript），弹窗统计和后台“盯新计划”都用它。
+function collectPlanData() {
+  const cards = [...document.querySelectorAll(".plan-item")];
+  // 没有计划卡片时：是“生产计划”页面（有搜索按钮或日期框）就返回空列表（这个日期还没有计划），
+  // 否则返回 null（这一页根本不是计划列表）。“盯新计划”常常就是在等一个还没有计划的日期。
+  const isPlanListPage = () => /produceplans/i.test(location.pathname) && !/plandetail|manuscript/i.test(location.pathname)
+    && Boolean(document.querySelector('#common_search, .datetitle, input[name*="date"], input[placeholder*="日期"]'));
+  if (!cards.length && !isPlanListPage()) return null;
+  // 订单数：优先读“继续打印”按钮旁的圆环；权限低的账号可能没有打印按钮，
+  // 则找卡片右侧写着“订单”的位置附近的圆环。只认“已完成/总数”格式。
+  const hasTotal = text => /\/\s*[\d,]+/.test(text || "");
+  const readOrderText = card => {
+    const fromPrint = card.querySelector(".card-right .print-func")?.parentElement?.querySelector(".circle-progress-value");
+    const printText = fromPrint?.innerText || fromPrint?.textContent || "";
+    if (hasTotal(printText)) return printText;
+    const right = card.querySelector(".card-right") || card;
+    const label = [...right.querySelectorAll("*")].find(el => el.children.length === 0 && /订单/.test(el.textContent || ""));
+    for (let node = label; node && node !== card.parentElement; node = node.parentElement) {
+      const value = node.querySelector(".circle-progress-value");
+      const text = value?.innerText || value?.textContent || "";
+      if (hasTotal(text)) return text;
+    }
+    return "";
+  };
+  const dateHeader = document.querySelector(".datetitle")?.innerText ?? "";
+  const dateInput = document.querySelector('input[name*="date"], input[placeholder*="日期"]')?.value ?? "";
+  const date = dateHeader.match(/\d{4}-\d{2}-\d{2}/)?.[0]
+    ?? dateInput.match(/\d{4}-\d{2}-\d{2}/)?.[0]
+    ?? "日期未识别";
+  const groups = new Map();
+  const missing = [];
+  const plans = [];
+
+  for (const card of cards) {
+    const title = card.querySelector(".title-left")?.innerText?.trim() ?? "未命名计划";
+    const controls = [...card.querySelectorAll("button,a,[role=button],[onclick],input[type=button],input[type=submit],.btn,[class*=btn],span,div")];
+    const printControl = controls.filter(el => {
+      const label = (el.innerText || el.value || el.textContent || "").replace(/\s+/g, "").trim();
+      return (label === "继续打印" || label === "重新打印") && el.getClientRects().length > 0;
+    }).at(-1);
+    const printLabel = (printControl?.innerText || printControl?.value || printControl?.textContent || "").replace(/\s+/g, "").trim();
+    const printState = printLabel === "继续打印" ? "continue" : printLabel === "重新打印" ? "reprint" : "unknown";
+    const downloadControl = card.querySelector(".download-func");
+    const downloadLabel = (downloadControl?.innerText || downloadControl?.textContent || "").replace(/\s+/g, "").trim();
+    const downloadState = downloadLabel === "继续下载" ? "continue" : downloadLabel === "重新下载" ? "redownload" : "unknown";
+    // 统计订单数：读取“继续打印”按钮所在订单数圆环的计划总数。
+    // 生产栏“件数”可能是产品数，与订单数不同；图片总数也不能用于统计。
+    const orderText = readOrderText(card);
+    const qtyMatch = orderText.match(/\/\s*([\d,]+)/);
+    const qty = qtyMatch ? Number(qtyMatch[1].replaceAll(",", "")) : null;
+    const code = title.match(/】([^，,]+)[，,]/)?.[1] ?? "";
+    const planId = card.getAttribute("data-plan_id") || `${code}|${title}`;
+    const plan = { id: planId, code, title, qty, printState, downloadState, group: "" };
+    plans.push(plan);
+    // 计划编号后面的说明部分；全角“，”和半角“,”都认。
+    const desc = title.replace(/^【[^】]*】/, "").split(/[，,]/).slice(1).join("，");
+    // 序号组：一组…十组、十一组、二十组，或“3组”“12组”。要取完整的数字，避免“十一组”被认成“一组”。
+    const ordinal = desc.match(/([一二三四五六七八九十]+|\d+)组/);
+    let key = ordinal ? `${ordinal[1]}组` : "";
+    let number = Number(code.match(/-(\d+)$/)?.[1]);
+    // 标题里出现“大组”即可，中间可以夹“双面”“单正”等字，例如“大组双面1001”。
+    if (!key && /小组/.test(desc)) key = "小组";
+    if (!key && /大组/.test(desc)) key = "大组";
+    if (!key && /甲组/.test(desc)) key = "甲组";
+    if (!key && /红组/.test(desc)) key = "红组";
+    if (!key && /白组/.test(desc)) key = "白组";
+    if (!key && /特殊组/.test(desc)) key = "特殊组";
+    if (!key && /GOFO-丙-(\d+)/.test(code)) { key = "丙组"; number = Number(code.match(/GOFO-丙-(\d+)/)[1]); }
+    if (!key && /CBS-丁-(\d+)/.test(code)) { key = "丁组"; number = Number(code.match(/CBS-丁-(\d+)/)[1]); }
+    if (!key) key = "其他计划（未标组名）";
+    plan.group = key;
+    plan.number = Number.isFinite(number) ? number : null;
+    if (qty === null) { missing.push(title); continue; }
+
+    if (!groups.has(key)) groups.set(key, { key, files: [] });
+    groups.get(key).files.push({ id: planId, code, title, number: Number.isFinite(number) ? number : null, qty, printState });
+  }
+  // 后台同时开着多个页面标签时，只有当前显示的那个框架是用户刚搜索的。
+  let visible = true;
+  try { const frame = window.frameElement; if (frame) visible = frame.getClientRects().length > 0 && getComputedStyle(frame).visibility !== "hidden"; } catch (_) {}
+  return { visible, date, dateHeaderHasDate: Boolean(dateHeader.match(/\d{4}-\d{2}-\d{2}/)), groups: [...groups.values()], plans, missing, planCount: cards.length };
+}
+
+// 组名范围，例如“八组1-3”“九组19、29”
+function displayRange(key, files) {
+  if (key === "其他计划（未标组名）") return key;
+  const nums = [...new Set(files.map(f => f.number).filter(Number.isFinite))].sort((a,b)=>a-b);
+  if (!nums.length) return key;
+  if (nums.length === 1) return `${key}${nums[0]}`;
+  const step = nums[1] - nums[0];
+  const regular = step > 0 && nums.every((n,i)=>i===0 || n-nums[i-1]===step);
+  if (regular && [1,2,10].includes(step)) return `${key}${nums[0]}-${nums.at(-1)}`;
+  return `${key}${nums.join("、")}`;
+}

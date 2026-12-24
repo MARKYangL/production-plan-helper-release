@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>盯新计划</title>
+  <style>
+    :root {
+      --bg:#f5f5f7; --card:#ffffff; --text:#1d1d1f; --text2:#6e6e73; --text3:#aeaeb2;
+      --blue:#007aff; --blue-tint:rgba(0,122,255,.10); --blue-tint-hover:rgba(0,122,255,.16);
+      --red:#ff3b30; --red-tint:rgba(255,59,48,.10); --green:#34c759; --orange:#ff9500;
+      --fill:rgba(120,120,128,.12); --fill2:rgba(120,120,128,.18); --sep:rgba(60,60,67,.12);
+      --radius:12px;
+    }
+    * { box-sizing:border-box; }
+    body { width:488px; margin:0; background:var(--bg); color:var(--text); padding:14px 14px 16px;
+      font:13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei UI", "Segoe UI", sans-serif;
+      -webkit-font-smoothing:antialiased; }
+    button { border:0; cursor:pointer; font:inherit; border-radius:980px; padding:7px 14px; font-weight:500; background:var(--blue-tint); color:var(--blue);
+      transition:background .15s, transform .08s, opacity .15s; }
+    button:hover:not(:disabled) { background:var(--blue-tint-hover); }
+    button:active:not(:disabled) { transform:scale(.97); }
+    button:disabled { opacity:.38; cursor:default; }
+    button.primary { background:var(--blue); color:#fff; font-weight:600; }
+    button.primary:hover:not(:disabled) { background:#0069d9; }
+    button.danger { background:var(--red-tint); color:var(--red); }
+    header { display:flex; align-items:center; gap:8px; margin-bottom:10px; }
+    header h1 { margin:0; font-size:18px; font-weight:700; }
+    #back { background:transparent; padding:4px 6px; font-size:14px; }
+    .card { background:var(--card); border-radius:var(--radius); padding:12px; margin-bottom:10px; box-shadow:0 1px 3px rgba(0,0,0,.06); }
+    .card.live { background:var(--blue-tint); box-shadow:none; }
+    .sub { font-weight:600; margin:2px 0 6px; }
+    .hint { color:var(--text2); font-size:12px; }
+    .warning { color:var(--orange) !important; }
+    .chips { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; }
+    .chips button { background:var(--fill); color:var(--text); padding:5px 12px; white-space:nowrap; }
+    .chips button.on { background:var(--blue); color:#fff; }
+    .chips button small { opacity:.75; margin-left:3px; font-weight:400; }
+    .pick-head { margin-bottom:6px; }
+    .pick-tools { display:flex; gap:6px; margin-bottom:8px; }
+    .pick-tools button { background:transparent; padding:2px 8px; font-size:12px; }
+    .opt { display:flex; gap:6px; align-items:center; font-size:12px; margin-bottom:10px; }
+    .live-head { display:flex; justify-content:space-between; align-items:center; gap:8px; }
+    .live-title { font-weight:700; color:var(--blue); font-size:14px; }
+    #note { margin-top:6px; white-space:pre-line; }
+    #history { list-style:none; margin:0; padding:0; max-height:220px; overflow:auto; }
+    #history li { display:flex; gap:8px; padding:6px 0; border-top:.5px solid var(--sep); }
+    #history li:first-child { border-top:0; }
+    #history .time { color:var(--text2); flex-shrink:0; width:40px; }
+    #history .grp { color:var(--blue); flex-shrink:0; }
+    ol { margin:4px 0 0; padding-left:18px; }
+    ol li { margin:3px 0; }
+    [hidden] { display:none !important; }
+  </style>
+  <link rel="stylesheet" href="theme.css">
+</head>
+<body class="watch">
+  <header>
+    <button id="back" type="button">‹ 返回</button>
+    <h1>盯新计划</h1>
+  </header>
+
+  <div id="msg" class="hint" hidden></div>
+
+  <!-- 正在盯 -->
+  <section id="running" hidden>
+    <div class="card live">
+      <div class="live-head">
+        <span class="live-title" id="liveTitle"></span>
+        <button id="stop" type="button" class="danger">停止盯</button>
+      </div>
+      <div class="hint" id="liveGroups"></div>
+      <div class="hint" id="liveDone"></div>
+      <div class="hint" id="note"></div>
+    </div>
+    <div class="card">
+      <div class="sub">已自动下载</div>
+      <ul id="history"></ul>
+      <div class="hint" id="historyEmpty">还没有。有新计划时会出现在这里，右下角也会弹通知。</div>
+    </div>
+    <div class="hint">可以关掉这个弹窗去做别的，插件的其它功能照常用。别关被盯的那个标签页、别在那一页换日期，电脑别睡眠；自己操作建议另开一个标签页。</div>
+  </section>
+
+  <!-- 还没开始 -->
+  <section id="setup" hidden>
+    <div class="card">
+      <div class="sub" id="dateLine"></div>
+      <div class="pick-head"><span class="hint">选要等的组（组名后面的数字是网页上现在已有的计划数）</span></div>
+      <div class="pick-tools"><button id="pickAll" type="button">全选</button><button id="pickPage" type="button" title="只选网页上现在已经有计划的组">只选网页上有的</button><button id="pickNone" type="button">清空</button></div>
+      <div id="groups" class="chips"></div>
+      <label class="opt"><input type="checkbox" id="autoPrint" checked> 下载的同时点「继续打印」（只点这些要下载的计划，点过的不会再点）</label>
+      <label class="opt"><input type="checkbox" id="autoExcel" checked> 导出件数 Excel：所有盯的组汇总在一份表里，每来一批就更新（和「导出Excel」一样的表）</label>
+      <label class="opt"><input type="checkbox" id="redownload"> 现在已经显示「重新下载」的也下（同事点过的）</label>
+      <button id="start" type="button" class="primary">开始盯</button>
+    </div>
+    <div class="card hint">
+      <div class="sub" style="color:var(--text)">怎么工作</div>
+      <ol>
+        <li>每分钟点一次计划页面的「搜索」刷新列表。</li>
+        <li>「其他（未分组）」= 标题里没写组名的计划（比如杂-5、特价）。网页上出现的新组名（比如十一组）也会自动列出来。</li>
+        <li>选中的组里出现「继续下载」的计划，就自动下载，右下角弹通知，下完自动整理转PS。</li>
+        <li>勾了的话，同时点这些计划的「继续打印」，并把件数汇总到一份 Excel（下载文件夹里的 生产计划件数_2026-12-18_汇总.xlsx）：所有盯的组都在这一份里，每来一批就更新成到目前为止的合计。停了再盯同一天也接着累计。如果这份表正被 Excel 打开着，会另存一份带编号的。</li>
+        <li>开始以后才出现的计划，就算显示「重新下载」（同事点过）也会下。</li>
+        <li>网站提示「稿件未生成」时，只点「取消」，每分钟再试，好了马上下载。</li>
+        <li>盯的是你点「开始盯」时所在的那个浏览器标签页，它每分钟会刷新一次。要自己翻计划、勾选、打印，建议<b>另开一个标签页</b>，免得刷新打断你。</li>
+        <li>别关这个标签页、别在这一页换日期（换了会暂停，换回来自动继续），电脑别睡眠；最多盯 8 小时。用插件的其它功能、上别的网站都不影响。</li>
+      </ol>
+    </div>
+  </section>
+
+  <script src="plan_reader.js"></script>
+  <script src="watch.js"></script>
+</body>
+</html>
