@@ -41,6 +41,14 @@ function collectPlanData() {
   const date = dateHeader.match(/\d{4}-\d{2}-\d{2}/)?.[0]
     ?? dateInput.match(/\d{4}-\d{2}-\d{2}/)?.[0]
     ?? "日期未识别";
+  // 按钮看不看得见。公司后台切到别的标签（比如订单列表）时，生产计划那一页整个藏着，里面什么都“看不见”，
+  // 这时只看按钮在自己的卡片里有没有被藏起来，不然会把所有计划都当成认不出打印状态。
+  const pageHidden = !document.documentElement.getClientRects().length;
+  const canSee = (el, card) => {
+    if (!pageHidden) return el.getClientRects().length > 0;
+    for (let e = el; e && e !== card.parentElement; e = e.parentElement) { const s = getComputedStyle(e); if (s.display === "none" || s.visibility === "hidden") return false; }
+    return true;
+  };
   const groups = new Map();
   const missing = [];
   const plans = [];
@@ -50,7 +58,7 @@ function collectPlanData() {
     const controls = [...card.querySelectorAll("button,a,[role=button],[onclick],input[type=button],input[type=submit],.btn,[class*=btn],span,div")];
     const printControl = controls.filter(el => {
       const label = (el.innerText || el.value || el.textContent || "").replace(/\s+/g, "").trim();
-      return (label === "继续打印" || label === "重新打印") && el.getClientRects().length > 0;
+      return (label === "继续打印" || label === "重新打印") && canSee(el, card);
     }).at(-1);
     const printLabel = (printControl?.innerText || printControl?.value || printControl?.textContent || "").replace(/\s+/g, "").trim();
     const printState = printLabel === "继续打印" ? "continue" : printLabel === "重新打印" ? "reprint" : "unknown";

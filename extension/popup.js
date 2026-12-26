@@ -29,6 +29,7 @@ function locatePlanCard(id) {
   };
   const card = [...document.querySelectorAll(".plan-item")].find(item => getId(item) === id);
   if (!card) return false;
+  if (!document.documentElement.getClientRects().length) return "hidden";   // 网页上开着的是别的标签，滚过去也看不见
   card.scrollIntoView({ behavior: "smooth", block: "center" });
   const old = card.style.outline;
   card.style.outline = "3px solid #e53935";
@@ -53,26 +54,31 @@ function groupOrdinal(key) {
 let todoPanelOpen = false;
 chrome.storage.local.get("todoPanelOpen").then(stored => { todoPanelOpen = !!stored.todoPanelOpen; if (groupData.length) refreshUnprinted(); });
 $("unprintedTitle").addEventListener("click", () => {
-  if (!pagePlanData.some(file => file.printState === "continue")) return;
+  if (!pagePlanData.some(file => file.printState !== "reprint")) return;
   todoPanelOpen = !todoPanelOpen;
   chrome.storage.local.set({ todoPanelOpen });
   refreshUnprinted();
 });
 
+const OTHER_TAB = "网页上现在开着的是别的标签，先点开“生产计划”标签，再来点这个计划。";
 // 记住用户手动展开/收起的分类，勾选文件时列表刷新也不会弹回去。
 const openTodoGroups = new Set(), closedTodoGroups = new Set();
 const PRINT_MARK = { continue: ["未打印", "mark-todo"], reprint: ["已打印", "mark-done"], unknown: ["打印状态未识别", "mark-unknown"] };
 
 // 汇总本页还显示“继续打印”的计划，列在弹窗顶部，并在组名和文件上标出来。
+// 看不出有没有打印的也列出来：只有每个计划都确实显示“重新打印”，才说“都已点过”。
 function refreshUnprinted() {
   const todo = pagePlanData.filter(file => file.printState === "continue");
+  const unsure = pagePlanData.filter(file => !["continue", "reprint"].includes(file.printState));
+  const listed = [...todo, ...unsure];
   const groupOf = new Map(groupData.flatMap(group => group.files.map(file => [file.id, group.key])));
-  $("unprinted").className = todo.length ? `todo${todoPanelOpen ? " open" : ""}` : "todo done";
+  $("unprinted").hidden = !pagePlanData.length;
+  $("unprinted").className = listed.length ? `todo${todoPanelOpen ? " open" : ""}` : "todo done";
   const title = $("unprintedTitle");
   title.replaceChildren();
-  if (todo.length) {
+  if (listed.length) {
     const text = document.createElement("span");
-    text.textContent = `还没点“继续打印”：${todo.length} 个`;
+    text.textContent = !unsure.length ? `还没点“继续打印”：${todo.length} 个` : todo.length ? `还没点“继续打印”：${todo.length} 个，另有 ${unsure.length} 个看不出` : `${unsure.length} 个计划看不出有没有打印，请看网页`;
     const toggle = document.createElement("span"); toggle.className = "toggle";
     toggle.textContent = todoPanelOpen ? "收起 ▾" : "展开 ▸";
     title.append(text, toggle);
@@ -85,7 +91,7 @@ function refreshUnprinted() {
   list.replaceChildren();
   // 按组名分类：一组、二组……按数字顺序排在前面，其他组按网页顺序排在后面。
   const buckets = new Map();
-  for (const file of todo) {
+  for (const file of listed) {
     const key = groupOf.get(file.id) || "未读到件数的计划";
     if (!buckets.has(key)) buckets.set(key, []);
     buckets.get(key).push(file);
@@ -94,7 +100,14 @@ function refreshUnprinted() {
     const n = groupOrdinal(key);
     return { key, rank: n !== null ? n : 1000 + i };
   }).sort((a, b) => a.rank - b.rank).map(x => x.key);
-  const autoOpen = todo.length <= 8;
+  if (unsure.length) {
+    const why = document.createElement("div"); why.className = "hint";
+    why.textContent = unsure.length === pagePlanData.length
+      ? "网页上一个“继续打印”“重新打印”按钮都没找到：可能是这个账号没有打印权限，也可能是网页改了。插件不会去点这些计划。"
+      : "标着“看不出”的，网页上没找到“继续打印”或“重新打印”按钮，插件不会去点，请到网页上看一眼。";
+    list.append(why);
+  }
+  const autoOpen = listed.length <= 8;
   for (const key of order) {
     const files = buckets.get(key);
     const open = openTodoGroups.has(key) || (autoOpen && !closedTodoGroups.has(key));
@@ -115,13 +128,13 @@ function refreshUnprinted() {
     for (const file of files) {
       const item = document.createElement("button");
       item.type = "button"; item.className = "todo-item";
-      item.textContent = `${shortTitle(file.title)}${Number.isFinite(file.qty) ? `（${file.qty}件）` : ""}`;
+      item.textContent = `${shortTitle(file.title)}${Number.isFinite(file.qty) ? `（${file.qty}件）` : ""}${todo.length && unsure.includes(file) ? "　看不出" : ""}`;
       item.title = `${file.title}\n点击在网页上定位这个计划`;
       item.addEventListener("click", async () => {
         try {
           const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
           const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [planFrameId] }, func: locatePlanCard, args: [file.id] });
-          if (!res?.result) { $("status").textContent = "网页上找不到这个计划了，请重新统计。"; $("status").className = "warning"; }
+          if (res?.result !== true) { $("status").textContent = res?.result === "hidden" ? OTHER_TAB : "网页上找不到这个计划了，请重新统计。"; $("status").className = "warning"; }
         } catch (_) { $("status").textContent = "无法定位，请确认官网页面还开着并重新统计。"; $("status").className = "warning"; }
       });
       box.append(item);
@@ -139,7 +152,8 @@ function refreshUnprinted() {
   for (const group of groupData) {
     const n = group.files.filter(file => file.printState === "continue").length;
     const badge = $("groups").querySelector(`[data-group-unprinted="${CSS.escape(group.key)}"]`);
-    if (badge) { badge.textContent = n ? `${n} 未打印` : ""; badge.style.display = n ? "inline-block" : "none"; }
+    const m = group.files.filter(file => unsure.some(x => x.id === file.id)).length;
+    if (badge) { badge.textContent = [n && `${n} 未打印`, m && `${m} 看不出`].filter(Boolean).join("，"); badge.style.display = n || m ? "inline-block" : "none"; }
     for (const file of group.files) {
       const mark = $("groups").querySelector(`[data-print-mark="${CSS.escape(file.id)}"]`);
       if (!mark) continue;
@@ -266,7 +280,7 @@ function render(result, savedRecord = {}) {
       } else {
         const ids=new Set(group.files.filter(inScope).map(file=>file.id));
         boxes.forEach(box=>box.checked=ids.has(box.dataset.fileId));
-        $("status").textContent=ids.size?`已勾选“${group.key}”里${SCOPE_NAME[pickScope]}的 ${ids.size} 个计划。`:`“${group.key}”里没有${SCOPE_NAME[pickScope]}的计划；要勾这个组的其它计划，把范围换成“全部”或展开手动勾。`;
+        $("status").textContent=ids.size?`已勾选“${group.key}”里${SCOPE_NAME[pickScope]}的 ${ids.size} 个计划。`:`“${group.key}”里没有${SCOPE_NAME[pickScope]}的计划${unsureNote(group.files)}；要勾这个组的其它计划，把范围换成“全部”或展开手动勾。`;
         $("status").className=ids.size?"":"warning";
       }
       updateTotal();
@@ -308,8 +322,9 @@ function render(result, savedRecord = {}) {
   const historyMsg=savedTotal?`已自动排除之前保存的 ${excludedFromPage} 份计划（历史累计 ${savedTotal} 份，${rounds} 轮）。`:"";
   const canContinue=pagePlanData.filter(plan=>plan.printState==="continue").length;
   const unknownPrint=pagePlanData.filter(plan=>plan.printState==="unknown").length;
-  const printMsg=unknownPrint?`当前页识别到 ${canContinue} 个可继续打印计划，另有 ${unknownPrint} 个打印状态未识别。`:`当前页识别到 ${canContinue} 个可继续打印计划。`;
-  const msg=`已读取 ${result.planCount} 个计划，共 ${sum.toLocaleString("zh-CN")} 件。${historyMsg}${printMsg}`;
+  const printMsg=unknownPrint?`当前页识别到 ${canContinue} 个可继续打印计划，另有 ${unknownPrint} 个看不出有没有打印。`:`当前页识别到 ${canContinue} 个可继续打印计划。`;
+  const otherTab=result.visible===false?"网页上现在开着的是别的标签，这里是“生产计划”标签里的计划。":"";
+  const msg=`${otherTab}已读取 ${result.planCount} 个计划，共 ${sum.toLocaleString("zh-CN")} 件。${historyMsg}${printMsg}`;
   const missingMsg=(result.missing.length?`有 ${result.missing.length} 个计划没读到件数（没算进去）：${result.missing.slice(0,3).map(shortTitle).join("、")}${result.missing.length>3?" 等":""}。`:"")
     +(dateKnown()?"":"没有识别到网页上的日期，本次不能保存轮次。");
   $("status").textContent=`${msg}${missingMsg}现在没有勾选，点“全选”或组名前的勾选框来勾。`;
@@ -324,6 +339,7 @@ async function jumpToPlan(file) {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
     const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [planFrameId] }, func: locatePlanCard, args: [file.id] });
+    if (res?.result === "hidden") { $("status").textContent = OTHER_TAB; $("status").className = "warning"; return; }
     if (!res?.result) { $("status").textContent = `网页上找不到“${shortTitle(file.title)}”了，请点右上角“重新统计”。`; $("status").className = "warning"; return; }
     const ids = [...$("groups").querySelectorAll(".file-check:checked")].map(box => box.dataset.fileId);
     const open = [...$("groups").querySelectorAll(".file-list")].filter(list => list.style.display === "block").map(list => list.dataset.groupList);
@@ -520,12 +536,14 @@ $("printAndDownload").addEventListener("click", async () => {
     pagePlanData = frame.result.plans;
     const plan = printAndDownloadPlan(pagePlanData);
     if (!plan.picked.length) throw new Error("请先勾选计划（例如先选“未打印”再点“全选”）。");
-    if (!plan.print.length && !plan.download.length) throw new Error("勾选的计划都已打印过，下载按钮状态也没识别到，没有要做的。");
+    const unsure = plan.picked.filter(file => !["continue", "reprint"].includes(file.printState));
+    if (!plan.print.length && !plan.download.length) throw new Error(unsure.length ? `勾选的计划里有 ${unsure.length} 个看不出有没有打印，下载按钮状态也没识别到，什么都没做。请到网页上看。` : "勾选的计划都已打印过，下载按钮状态也没识别到，没有要做的。");
     const qty = plan.picked.reduce((sum, file) => sum + (Number.isFinite(file.qty) ? file.qty : 0), 0);
     const names = plan.picked.slice(0, 5).map(file => shortTitle(file.title)).join("\n");
     const auto = (await chrome.storage.local.get("autoZhuanps")).autoZhuanps !== false;
     const steps = [
-      plan.print.length ? `1. 对其中 ${plan.print.length} 个还显示“继续打印”的计划逐个点“继续打印”` : "1. 都已打印过，跳过“继续打印”",
+      plan.print.length ? `1. 对其中 ${plan.print.length} 个还显示“继续打印”的计划逐个点“继续打印”` : unsure.length ? "1. 没有可以点“继续打印”的" : "1. 都已打印过，跳过“继续打印”",
+      ...(unsure.length ? [`注意：${unsure.length} 个看不出有没有打印，不会点“继续打印”，请到网页上看`] : []),
       plan.download.length ? `2. 下载 ${plan.download.length} 个计划文件${plan.download.length < plan.picked.length ? `（另 ${plan.picked.length - plan.download.length} 个下载状态未识别，跳过）` : ""}` : "2. 下载按钮状态都没识别到，跳过下载",
       auto ? "3. 压缩包下完自动整理转PS" : "3. 自动整理转PS 已关，下完后请在“⋯”菜单里点“手动整理转PS”"
     ];
@@ -534,7 +552,7 @@ $("printAndDownload").addEventListener("click", async () => {
     $("status").textContent = plan.print.length ? `正在逐个点击“继续打印”（约 ${plan.print.length * 2} 秒），点完自动开始下载。期间请不要在这个窗口里点网页；弹窗关掉也会继续。` : "正在启动下载流程…";
     $("status").className = "";
     const r = await chrome.runtime.sendMessage({ type: "startPrintThenDownload", sourceTabId: tab.id, planFrameId, date: selectedDate,
-      planIds: plan.print.map(file => file.id), plans: plan.download.map(file => ({ id: file.id, title: file.title })),
+      planIds: plan.print.map(file => file.id), printUnknown: unsure.map(file => file.id), plans: plan.download.map(file => ({ id: file.id, title: file.title })),
       unknown: plan.picked.filter(file => !plan.download.includes(file)).map(file => ({ id: file.id, title: file.title })) });
     if (!r?.ok) throw new Error(r?.message || "打印并下载没有完成。");
     const p = r.print;
@@ -593,6 +611,11 @@ function inScope(file) {
   if (pickScope === "todo") return file.printState === "continue";
   return !file.saved;
 }
+// 范围是“未打印”时：看不出有没有打印的不会勾上，要说一声
+function unsureNote(files) {
+  const n = pickScope === "todo" ? files.filter(file => !["continue", "reprint"].includes(file.printState)).length : 0;
+  return n ? `，${n} 个看不出有没有打印，没有勾` : "";
+}
 function showScope() { document.querySelectorAll(".scope button").forEach(b => b.classList.toggle("on", b.dataset.scope === pickScope)); }
 chrome.storage.local.get("pickScope").then(stored => { if (SCOPE_NAME[stored.pickScope] !== undefined) pickScope = stored.pickScope; showScope(); });
 showScope();
@@ -607,8 +630,9 @@ $("all").addEventListener("click",()=>{
   const noQty=pickScope==="todo"?pagePlanData.filter(file=>file.printState==="continue" && !Number.isFinite(file.qty)).length:0;
   $("status").textContent=`已全选${pickScope==="all"?"":SCOPE_NAME[pickScope]}的计划：${ids.size} 个，共 ${$("total").textContent} 件。`
     +(noQty?`${noQty} 个未打印计划没读到件数，不在列表里。`:"")
-    +(ids.size?"":"本页没有符合范围的计划。");
-  $("status").className=noQty||!ids.size?"warning":"";
+    +(ids.size?"":"本页没有符合范围的计划。")
+    +(unsureNote(pagePlanData)?`${unsureNote(pagePlanData).slice(1)}。`:"");
+  $("status").className=noQty||!ids.size||unsureNote(pagePlanData)?"warning":"";
 });
 
 // ---------- 一键分给两人 ----------
@@ -911,7 +935,8 @@ $("save").addEventListener("click",async()=>{
 function updateBadge() {
   if (currentTabId == null || !chrome.action?.setBadgeText) return;
   const n = pagePlanData.filter(file => file.printState === "continue").length;
-  chrome.action.setBadgeText({ tabId: currentTabId, text: n ? String(n) : "" }).catch(() => {});
+  const unsure = pagePlanData.some(file => !["continue", "reprint"].includes(file.printState));
+  chrome.action.setBadgeText({ tabId: currentTabId, text: n ? String(n) : unsure ? "?" : "" }).catch(() => {});
   chrome.action.setBadgeBackgroundColor({ tabId: currentTabId, color: "#d93025" }).catch(() => {});
 }
 

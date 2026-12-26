@@ -827,6 +827,8 @@ async function groupWatchTick() {
     } else {
       const lostHere = mine.filter(p => book[ledgerKey(w.date, p.id)]?.stage === "bad");
       note += lostHere.length ? `没有新的要下载，${lostHere.length} 个没弄好（见上面的红框）。` : "没有新的要下载。";
+      const noButton = mine.filter(p => p.downloadState === "unknown" && !settled(p));
+      if (noButton.length) note += `${noButton.length} 个认不出下载按钮，没有下：${noButton.map(p => shortName(p.title)).join("、")}。`;
       await save({ initial, note, frameId });
     }
     // 下载的同时点“继续打印”：只点这次要下载的、以及之前交给下载的计划里还显示“继续打印”的；点过的不会再点第二次
@@ -842,6 +844,15 @@ async function groupWatchTick() {
         const ok = r ? r.confirmed.length : 0, bad = toPrint.length - ok;
         const after = (await chrome.storage.local.get(GROUP_WATCH_KEY))[GROUP_WATCH_KEY];
         if (after) await save({ note: `${after.note || ""}已点「继续打印」${ok} 个${bad ? `，${bad} 个没确认成功（请在网页上看一下）` : ""}。`, printedOk: (after.printedOk || 0) + ok });
+      }
+      // 下过、但打印没点成或看不出来的：一直写着，第一次出现时通知，免得少打
+      const tried = new Set(cur.printed || []);
+      const left = mine.filter(p => handed.has(p.id) && (p.printState === "unknown" || (p.printState === "continue" && tried.has(p.id))));
+      const told = new Set(cur.printTold || []), news = left.filter(p => !told.has(p.id));
+      if (left.length) {
+        const after = (await chrome.storage.local.get(GROUP_WATCH_KEY))[GROUP_WATCH_KEY];
+        if (after) await save({ note: `${after.note || ""}${left.length} 个不确定有没有打印，请到网页上看：${left.map(p => shortName(p.title)).join("、")}。`, printTold: [...told, ...news.map(p => p.id)] });
+        if (news.length) await groupWatchNotify("groupWatchPrint", `${news.length} 个计划不确定有没有点“继续打印”`, news.map(p => shortName(p.title)));
       }
     }
   } finally { watchTicking = false; }
@@ -1377,6 +1388,10 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         }
         note = `已点“继续打印”${print.confirmed.length} 个${print.unconfirmed.length ? `，${print.unconfirmed.length} 个点了还没确认（稍后重新统计补点）` : ""}。`;
       }
+      // 没点成的、看不出有没有打印的：下载完的提示会盖掉上面那句，所以单独弹一条不会自己消失的通知
+      const unsure = [...(message.printUnknown || []), ...(print ? [...print.missing, ...print.skipped.filter(x => x.state === "unknown").map(x => x.id)] : [])];
+      if (unsure.length) note += `${unsure.length} 个看不出有没有打印，没有点，请到网页上看。`;
+      await printLeftNotice(message, [...(print?.unconfirmed || []), ...unsure]);
       if (!message.plans?.length) {
         await setPlanDownloadState(`打印并下载：${note}勾选的计划没有可下载的。`, { running: false });
         return { ok: true, print, message: note };
@@ -1434,37 +1449,38 @@ const CLOSE_WINDOW_MS = 6000;     // 计划页打开的窗口：点击后 6 秒�
 const QUICK_WINDOW_MS = 1200;     // 浏览器没给出打开者时的后备判断：点击后 1.2 秒内新开的公司页面
 const AFTER_LAST_CLICK_MS = 10000; // 最后一次点击后再等 10 秒就停止检测
 
-// 在网页里运行：点击一个计划的“继续打印”，返回点击前的状态。
-function clickPrintOnce(id) {
+// 在网页里运行：看一个计划的打印按钮；click 为真、还是“继续打印”就点它。返回看到的状态。
+function printButton(id, click) {
   const getId = card => {
     const title = card.querySelector(".title-left")?.innerText?.trim() ?? "未命名计划";
     const code = title.match(/】([^，,]+)[，,]/)?.[1] ?? "";
     return card.getAttribute("data-plan_id") || `${code}|${title}`;
   };
   const labelOf = el => (el?.innerText || el?.value || el?.textContent || "").replace(/\s+/g, "").trim();
+  // 按钮看不看得见。公司后台切到别的标签（比如订单列表）时，生产计划那一页整个藏着，里面什么都“看不见”，
+  // 这时只看按钮在自己的卡片里有没有被藏起来，和 plan_reader.js 里一样。
+  const pageHidden = !document.documentElement.getClientRects().length;
+  const canSee = (el, card) => {
+    if (!pageHidden) return el.getClientRects().length > 0;
+    for (let e = el; e && e !== card.parentElement; e = e.parentElement) { const s = getComputedStyle(e); if (s.display === "none" || s.visibility === "hidden") return false; }
+    return true;
+  };
   const card = [...document.querySelectorAll(".plan-item")].find(item => getId(item) === id);
   if (!card) return { state: "missing" };
   const control = [...card.querySelectorAll("button,a,[role=button],[onclick],input[type=button],input[type=submit],.btn,[class*=btn],span,div")]
-    .filter(el => ["继续打印", "重新打印"].includes(labelOf(el)) && el.getClientRects().length > 0).at(-1);
+    .filter(el => ["继续打印", "重新打印"].includes(labelOf(el)) && canSee(el, card)).at(-1);
   const label = labelOf(control);
-  if (!control || label !== "继续打印" || control.disabled) return { state: label === "重新打印" ? "reprint" : "unknown" };
+  if (label === "重新打印") return { state: "reprint" };
+  if (label !== "继续打印" || control.disabled) return { state: "unknown" };
+  if (!click) return { state: "continue" };
   control.click();
   return { state: "clicked" };
 }
 
-// 在网页里运行：读取一个计划当前的打印按钮文字。
-function readPrintLabel(id) {
-  const getId = card => {
-    const title = card.querySelector(".title-left")?.innerText?.trim() ?? "未命名计划";
-    const code = title.match(/】([^，,]+)[，,]/)?.[1] ?? "";
-    return card.getAttribute("data-plan_id") || `${code}|${title}`;
-  };
-  const labelOf = el => (el?.innerText || el?.value || el?.textContent || "").replace(/\s+/g, "").trim();
-  const card = [...document.querySelectorAll(".plan-item")].find(item => getId(item) === id);
-  if (!card) return "";
-  const control = [...card.querySelectorAll("button,a,[role=button],[onclick],input[type=button],input[type=submit],.btn,[class*=btn],span,div")]
-    .filter(el => ["继续打印", "重新打印"].includes(labelOf(el)) && el.getClientRects().length > 0).at(-1);
-  return labelOf(control);
+async function printLeftNotice(message, ids) {
+  if (!ids.length) return;
+  const names = new Map([...(message.plans || []), ...(message.unknown || [])].map(p => [p.id, shortName(p.title)]));
+  await chrome.notifications.create("printLeft", { type: "basic", iconUrl: "icon128.png", title: `${ids.length} 个计划不确定有没有点“继续打印”`, message: `请到网页上看一眼：${ids.map(id => names.get(id) || id).join("、")}`.slice(0, 240), requireInteraction: true, priority: 2 }).catch(() => {});
 }
 
 async function runContinuePrint(message) {
@@ -1480,15 +1496,15 @@ async function runContinuePrint(message) {
       // 网页在点击的瞬间就会打开打印窗口，所以要在点击前记下时间。
       const before = session.lastClickAt;
       session.lastClickAt = Date.now();
-      const [r] = await chrome.scripting.executeScript({ target, func: clickPrintOnce, args: [id] });
+      const [r] = await chrome.scripting.executeScript({ target, func: printButton, args: [id, true] });
       const state = r?.result?.state;
       if (state !== "clicked") session.lastClickAt = before;
       if (state === "missing" || !state) { result.missing.push(id); continue; }
       if (state !== "clicked") { result.skipped.push({ id, state }); continue; }
       result.clicked.push(id);
       await wait(2000);
-      const [check] = await chrome.scripting.executeScript({ target, func: readPrintLabel, args: [id] });
-      (check?.result === "重新打印" ? result.confirmed : result.unconfirmed).push(id);
+      const [check] = await chrome.scripting.executeScript({ target, func: printButton, args: [id, false] });
+      (check?.result?.state === "reprint" ? result.confirmed : result.unconfirmed).push(id);
     }
   } finally {
     session.active = false;   // 点完了（后面只是等打印窗口关掉）
