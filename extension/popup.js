@@ -474,11 +474,12 @@ $("downloadPlans").addEventListener("click", async()=>{
   const selectedOnPage=pagePlanData.filter(file=>selectedIds.has(file.id));
   const plans=selectedOnPage.filter(file=>["continue","redownload"].includes(file.downloadState)).map(file=>({id:file.id,title:file.title}));
   const skipped=selectedOnPage.length-plans.length;
+  const unknown=selectedOnPage.filter(file=>!["continue","redownload"].includes(file.downloadState)).map(file=>({id:file.id,title:file.title}));
   if (!plans.length) throw new Error("勾选文件的下载按钮状态都无法识别，请重新搜索日期后再试。");
-  const confirmed=window.confirm(`将下载你勾选的 ${plans.length} 个计划文件。打包记录第一页已有完成文件时会直接点击“下载”；找不到或打包失败时才重新生成。${skipped ? `另有 ${skipped} 个勾选文件状态未识别，将跳过。` : ""}确定开始吗？`);
+  const confirmed=window.confirm(`将下载你勾选的 ${plans.length} 个计划文件。打包记录第一页已有完成文件时会直接点击“下载”；找不到或打包失败时才重新生成。${skipped ? `另有 ${skipped} 个勾选文件状态未识别，将跳过，并记进红框。` : ""}确定开始吗？`);
   if (!confirmed) { button.disabled=false; return; }
   $("status").textContent="正在启动下载流程…"; $("status").className="";
-  chrome.runtime.sendMessage({type:"startPlanDownload",sourceTabId:tab.id,planFrameId,plans,date:selectedDate}).then(result=>{
+  chrome.runtime.sendMessage({type:"startPlanDownload",sourceTabId:tab.id,planFrameId,plans,unknown,date:selectedDate}).then(result=>{
     if (!result?.ok) { $("status").textContent=result?.message||"下载流程未能启动。"; $("status").className="warning"; }
     else if (/加进这一批/.test(result.message||"")) { $("status").textContent=result.message; $("status").className=""; }
     button.disabled=false;
@@ -533,7 +534,8 @@ $("printAndDownload").addEventListener("click", async () => {
     $("status").textContent = plan.print.length ? `正在逐个点击“继续打印”（约 ${plan.print.length * 2} 秒），点完自动开始下载。期间请不要在这个窗口里点网页；弹窗关掉也会继续。` : "正在启动下载流程…";
     $("status").className = "";
     const r = await chrome.runtime.sendMessage({ type: "startPrintThenDownload", sourceTabId: tab.id, planFrameId, date: selectedDate,
-      planIds: plan.print.map(file => file.id), plans: plan.download.map(file => ({ id: file.id, title: file.title })) });
+      planIds: plan.print.map(file => file.id), plans: plan.download.map(file => ({ id: file.id, title: file.title })),
+      unknown: plan.picked.filter(file => !plan.download.includes(file)).map(file => ({ id: file.id, title: file.title })) });
     if (!r?.ok) throw new Error(r?.message || "打印并下载没有完成。");
     const p = r.print;
     if (p) for (const file of pagePlanData) {

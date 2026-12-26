@@ -113,6 +113,8 @@
     #helperInstall { white-space:nowrap; flex-shrink:0; }
   </style>
   <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="looks.css">
+  <script src="looks.js"></script>
 </head>
 <body>
   <div class="top">
@@ -127,6 +129,7 @@
           <button id="autoZhuanps" type="button" title="点“下载”后，压缩包都下完了就自动整理转PS">下载完自动整理转PS</button>
           <button id="leaveReminder" type="button" title="关网页（或后台里的“生产计划”标签）时，如果还有计划没点“继续打印”就提醒">关网页时提醒没点继续打印的</button>
           <button id="rounds" type="button" disabled>轮次记录 / 撤销</button>
+          <button id="looksBtn" type="button" title="换插件窗口的颜色：几套电影感渐变色，也能换回原来的样子">外观</button>
           <button id="helperCheck" type="button" title="检查本地助手、下载文件夹、Photoshop 是否正常">本地助手自检</button>
           <button id="saveUpdateLog" type="button" title="自动更新出问题时，把这个文件发给维护人员">保存更新日志</button>
           <button id="checkUpdate" type="button" title="有新版会自动换上；也可以点这里马上看一次">检查更新</button>
@@ -136,6 +139,7 @@
     </div>
   </div>
   <div id="helperNotice" role="status" hidden><span id="helperText"></span><button id="helperInstall" type="button" class="primary">安装助手</button></div>
+  <div id="looksPanel" hidden></div>
   <div id="help" class="hint" hidden>
     <ol>
       <li>在官网选好日期并搜索，打开扩展会自动统计；页面变了点右上角“重新统计”。</li>
@@ -150,11 +154,14 @@
       <li>展开组后，<b>双击某个计划</b>会跳到网页上的这个计划（闪红框）；重新打开插件时，刚才的勾选还在。</li>
       <li>关网页提醒：关掉后台里的“生产计划”标签时，如果还有计划没点“继续打印”（或正在盯新计划），会列出来让你确认；直接关浏览器标签页或刷新时，浏览器会问“离开此网站？”，同时右下角弹通知列出没点的计划。可在“⋯”菜单关掉。</li>
       <li>下载时如果网站提示「稿件未生成」（计划还在制作），插件会关掉提示（不会点继续），每分钟自动再试，好了马上打包下载，最多等 90 分钟；不想等了点提示旁边的「停止等待」。等的时候别关计划页面。</li>
+      <li><b>没下成的计划</b>：下载断了会自己再下 3 次；还不行，插件上面会出红框，写着是哪个计划、为什么，关掉浏览器再开也还在，右下角也会通知。点「再试一次」重新来（不会多下一份，也不会重复打印）；自己处理好了就点「不用管了」。图没转成 PSD 的也写在这里。</li>
       <li><b>盯新计划</b>：点右上角「盯新计划」进入单独的页面，选要等的组，点「开始盯」，有新计划会自动下载，还可以同时点「继续打印」、导出这批的件数 Excel。详细说明在那个页面里。</li>
       <li><b>自动更新</b>：全程不用点。插件每小时看一次有没有新版，下载好以后，等没在打印、下载、整理转PS 时自己换上，右下角通知一声；盯新计划开着也会换，换完接着盯；公司网页不用刷新。没换成的 10 分钟后自己再试，新版跑不起来会自动换回旧版。一直没更新就点“⋯ → 保存更新日志”，把存下来的文件发给维护人员。</li>
+      <li><b>外观</b>：点“⋯ → 外观”换窗口的颜色，点了马上变，会一直记住；想换回来选“原来的样子”。只改插件窗口，公司网页、Excel 和打印都不变。</li>
       <li>红框是本页还没点“继续打印”的计划，展开后可定位或“本页全部继续打印”。</li>
     </ol>
   </div>
+  <div id="lost" role="alert" hidden></div>
   <div class="status-wrap"><div id="status" role="status" class="clamp">等待读取生产计划页面。</div><button id="statusToggle" type="button" hidden>展开 ▾</button><button id="stopWait" type="button" class="secondary" hidden>停止等待</button></div>
   <div id="roundsPanel" hidden></div>
   <section id="summary">
@@ -193,6 +200,7 @@
   </section>
   <script src="plan_reader.js"></script>
   <script src="xlsx.js"></script>
+  <script src="lost.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

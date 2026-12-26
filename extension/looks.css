@@ -1,0 +1,152 @@
+/* 外观：几套电影感渐变色。没选（页面上没有 data-look）时，这里除了「外观」面板自己，什么都不改，还是 theme.css 的样子。
+   每套：--sky 整页背景，--scene 件数栏的“画面”，--flare 画面上的光，--btn 主按钮；渐变点按 OKLab 取，过渡才不脏、不断层。
+   改颜色后跑 tests/t71.js：它按背景最亮、最暗的地方算字够不够清楚，红、橙、绿分不分得开。 */
+
+/* 青橙大片：青蓝暗部，橙色高光 */
+[data-look="teal"]{
+  color-scheme:dark;
+  --bg:#06191f; --card:rgba(9,34,42,.72); --menu:#0c2a33; --text:#eff8f7; --text2:#dcebea; --text3:#c3d9d8; --border:rgba(150,220,225,.17); --input:#5f8f95; --muted:rgba(160,225,230,.09); --muted2:rgba(160,225,230,.22); --primary:#2bb5b0; --primary-h:#4cc9c3; --on-primary:#03191c; --ring:#7fe3dd; --red:#ff8080; --red-border:rgba(255,128,128,.45); --green:#6fe08f; --orange:#ffc04a;
+  --shadow:0 1px 3px rgba(0,0,0,.30);
+  --fill:var(--muted); --fill2:var(--muted2); --sep:var(--border); --blue:var(--primary); --blue-tint:var(--muted);
+  --btn:linear-gradient(100deg,#1fa3a6 0%,#27aaaa 15%,#2eb1ad 30%,#35b9b1 45%,#3cc0b4 60%,#50c5b3 70%,#62cab2 80%,#71ceb1 90%,#7fd3b0 100%);
+  --sky:radial-gradient(85% 60% at 106% 102%,rgba(224,102,28,0.4) 0%,rgba(224,102,28,0.367) 14%,rgba(224,102,28,0.282) 29%,rgba(224,102,28,0.182) 43%,rgba(224,102,28,0.097) 57%,rgba(224,102,28,0.042) 71%,rgba(224,102,28,0.012) 86%,rgba(224,102,28,0) 100%),
+    radial-gradient(34% 24% at 108% 106%,rgba(255,154,61,0.22) 0%,rgba(255,154,61,0.202) 14%,rgba(255,154,61,0.155) 29%,rgba(255,154,61,0.1) 43%,rgba(255,154,61,0.053) 57%,rgba(255,154,61,0.023) 71%,rgba(255,154,61,0.007) 86%,rgba(255,154,61,0) 100%),
+    radial-gradient(95% 60% at -6% -4%,rgba(18,122,134,0.48) 0%,rgba(18,122,134,0.44) 14%,rgba(18,122,134,0.339) 29%,rgba(18,122,134,0.218) 43%,rgba(18,122,134,0.116) 57%,rgba(18,122,134,0.05) 71%,rgba(18,122,134,0.015) 86%,rgba(18,122,134,0) 100%),
+    linear-gradient(168deg,#0a3a45 0%,#093641 9.5%,#08323c 19%,#082e38 28.5%,#072a34 38%,#072731 46.5%,#08252f 55%,#08222c 63.5%,#08202a 72%,#0e1f27 79%,#131e25 86%,#171d22 93%,#1a1c1f 100%);
+  --scene:linear-gradient(0deg,rgba(4,18,23,0.94) 0%,rgba(4,18,23,0.87) 12%,rgba(4,18,23,0.696) 25%,rgba(4,18,23,0.47) 37%,rgba(4,18,23,0.244) 49%,rgba(4,18,23,0.07) 62%,rgba(4,18,23,0) 74%),
+    radial-gradient(17% 30% at 74% 33%,rgba(255,217,160,0.95) 0%,rgba(255,217,160,0.871) 14%,rgba(255,217,160,0.67) 29%,rgba(255,217,160,0.431) 43%,rgba(255,217,160,0.23) 57%,rgba(255,217,160,0.099) 71%,rgba(255,217,160,0.03) 86%,rgba(255,217,160,0) 100%),
+    radial-gradient(48% 58% at 74% 36%,rgba(255,154,61,0.85) 0%,rgba(255,154,61,0.779) 14%,rgba(255,154,61,0.6) 29%,rgba(255,154,61,0.386) 43%,rgba(255,154,61,0.206) 57%,rgba(255,154,61,0.088) 71%,rgba(255,154,61,0.026) 86%,rgba(255,154,61,0) 100%),
+    radial-gradient(60% 95% at 8% 0%,rgba(15,160,173,0.55) 0%,rgba(15,160,173,0.504) 14%,rgba(15,160,173,0.388) 29%,rgba(15,160,173,0.25) 43%,rgba(15,160,173,0.133) 57%,rgba(15,160,173,0.057) 71%,rgba(15,160,173,0.017) 86%,rgba(15,160,173,0) 100%),
+    linear-gradient(176deg,#0a5563 0%,#0f5e6a 6.5%,#136771 13%,#187179 19.5%,#1c7a80 26%,#5b7f75 30%,#838269 34%,#a7835a 38%,#c98246 42%,#b9743f 45.5%,#a96539 49%,#995832 52.5%,#8a4a2c 56%,#693f2c 67%,#4a342a 78%,#2b2827 89%,#0a1c22 100%);
+  --flare:radial-gradient(75% 3% at 70% 33%,rgba(191,246,255,0.75) 0%,rgba(191,246,255,0.687) 14%,rgba(191,246,255,0.529) 29%,rgba(191,246,255,0.341) 43%,rgba(191,246,255,0.182) 57%,rgba(191,246,255,0.078) 71%,rgba(191,246,255,0.023) 86%,rgba(191,246,255,0) 100%),
+    radial-gradient(9% 5% at 74% 33%,rgba(255,255,255,0.8) 0%,rgba(255,255,255,0.733) 14%,rgba(255,255,255,0.564) 29%,rgba(255,255,255,0.363) 43%,rgba(255,255,255,0.194) 57%,rgba(255,255,255,0.083) 71%,rgba(255,255,255,0.025) 86%,rgba(255,255,255,0) 100%);
+}
+/* 霓虹雨夜：洋红、紫、电光蓝 */
+[data-look="neon"]{
+  color-scheme:dark;
+  --bg:#0d0820; --card:rgba(24,14,52,.72); --menu:#1c1140; --text:#f6f1ff; --text2:#dbd0f2; --text3:#c6bae4; --border:rgba(200,170,255,.18); --input:#7d6bb0; --muted:rgba(200,175,255,.10); --muted2:rgba(200,175,255,.24); --primary:#a63df0; --primary-h:#9230dc; --on-primary:#ffffff; --ring:#dcb8ff; --red:#ff8a86; --red-border:rgba(255,138,134,.45); --green:#5fe3a4; --orange:#ffc65c;
+  --shadow:0 1px 3px rgba(0,0,0,.30);
+  --fill:var(--muted); --fill2:var(--muted2); --sep:var(--border); --blue:var(--primary); --blue-tint:var(--muted);
+  --btn:linear-gradient(100deg,#6d3df2 0%,#7b3dee 13.8%,#893ce9 27.5%,#973ae5 41.2%,#a436e0 55%,#af38cd 66.2%,#ba37ba 77.5%,#c533a6 88.8%,#d02a92 100%);
+  --sky:radial-gradient(90% 56% at -8% 104%,rgba(240,32,127,0.4) 0%,rgba(240,32,127,0.367) 14%,rgba(240,32,127,0.282) 29%,rgba(240,32,127,0.182) 43%,rgba(240,32,127,0.097) 57%,rgba(240,32,127,0.042) 71%,rgba(240,32,127,0.012) 86%,rgba(240,32,127,0) 100%),
+    radial-gradient(85% 50% at 110% 0%,rgba(15,159,230,0.38) 0%,rgba(15,159,230,0.348) 14%,rgba(15,159,230,0.268) 29%,rgba(15,159,230,0.173) 43%,rgba(15,159,230,0.092) 57%,rgba(15,159,230,0.039) 71%,rgba(15,159,230,0.012) 86%,rgba(15,159,230,0) 100%),
+    radial-gradient(90% 45% at 50% 42%,rgba(107,52,255,0.26) 0%,rgba(107,52,255,0.238) 14%,rgba(107,52,255,0.183) 29%,rgba(107,52,255,0.118) 43%,rgba(107,52,255,0.063) 57%,rgba(107,52,255,0.027) 71%,rgba(107,52,255,0.008) 86%,rgba(107,52,255,0) 100%),
+    linear-gradient(160deg,#120c38 0%,#130c36 11.2%,#140b34 22.5%,#140b32 33.8%,#150a30 45%,#170a2d 58.8%,#1a092b 72.5%,#1c0929 86.2%,#1e0826 100%);
+  --scene:linear-gradient(0deg,rgba(10,4,24,0.92) 0%,rgba(10,4,24,0.852) 12%,rgba(10,4,24,0.681) 24%,rgba(10,4,24,0.46) 36%,rgba(10,4,24,0.239) 48%,rgba(10,4,24,0.068) 60%,rgba(10,4,24,0) 72%),
+    radial-gradient(44% 60% at 24% 36%,rgba(255,95,176,0.85) 0%,rgba(255,95,176,0.779) 14%,rgba(255,95,176,0.6) 29%,rgba(255,95,176,0.386) 43%,rgba(255,95,176,0.206) 57%,rgba(255,95,176,0.088) 71%,rgba(255,95,176,0.026) 86%,rgba(255,95,176,0) 100%),
+    radial-gradient(13% 22% at 24% 34%,rgba(255,196,230,0.75) 0%,rgba(255,196,230,0.687) 14%,rgba(255,196,230,0.529) 29%,rgba(255,196,230,0.341) 43%,rgba(255,196,230,0.182) 57%,rgba(255,196,230,0.078) 71%,rgba(255,196,230,0.023) 86%,rgba(255,196,230,0) 100%),
+    radial-gradient(46% 80% at 86% 20%,rgba(31,208,255,0.8) 0%,rgba(31,208,255,0.733) 14%,rgba(31,208,255,0.564) 29%,rgba(31,208,255,0.363) 43%,rgba(31,208,255,0.194) 57%,rgba(31,208,255,0.083) 71%,rgba(31,208,255,0.025) 86%,rgba(31,208,255,0) 100%),
+    linear-gradient(172deg,#2a1380 0%,#3a178c 10%,#4a1a98 20%,#5a1da4 30%,#6a1fb0 40%,#7222a6 45.5%,#7a239b 51%,#822291 56.5%,#8a1f86 62%,#691a6a 71.5%,#4a1350 81%,#2d0d36 90.5%,#12061f 100%);
+  --flare:radial-gradient(55% 3% at 80% 24%,rgba(155,233,255,0.75) 0%,rgba(155,233,255,0.687) 14%,rgba(155,233,255,0.529) 29%,rgba(155,233,255,0.341) 43%,rgba(155,233,255,0.182) 57%,rgba(155,233,255,0.078) 71%,rgba(155,233,255,0.023) 86%,rgba(155,233,255,0) 100%),
+    radial-gradient(50% 2.6% at 26% 35%,rgba(255,179,220,0.7) 0%,rgba(255,179,220,0.642) 14%,rgba(255,179,220,0.494) 29%,rgba(255,179,220,0.318) 43%,rgba(255,179,220,0.17) 57%,rgba(255,179,220,0.073) 71%,rgba(255,179,220,0.022) 86%,rgba(255,179,220,0) 100%);
+}
+/* 蓝调时刻：日落后的深蓝，地平线一抹粉 */
+[data-look="blue"]{
+  color-scheme:dark;
+  --bg:#101a3a; --card:rgba(17,27,64,.70); --menu:#18244f; --text:#f3f5ff; --text2:#dde3f8; --text3:#c5cef0; --border:rgba(180,200,255,.18); --input:#7284bd; --muted:rgba(185,205,255,.10); --muted2:rgba(185,205,255,.24); --primary:#86a4ff; --primary-h:#9fb7ff; --on-primary:#0a1330; --ring:#cfdbff; --red:#ff8d8d; --red-border:rgba(255,141,141,.45); --green:#74e2a0; --orange:#ffc766;
+  --shadow:0 1px 3px rgba(0,0,0,.30);
+  --fill:var(--muted); --fill2:var(--muted2); --sep:var(--border); --blue:var(--primary); --blue-tint:var(--muted);
+  --btn:linear-gradient(100deg,#7aa0ff 0%,#85a1fe 13.8%,#90a2fd 27.5%,#9ba3fc 41.2%,#a5a4fb 55%,#b7a6f0 66.2%,#c8a8e6 77.5%,#d9a9db 88.8%,#eaa9cf 100%);
+  --sky:radial-gradient(120% 46% at 50% 116%,rgba(240,128,143,0.36) 0%,rgba(240,128,143,0.33) 14%,rgba(240,128,143,0.254) 29%,rgba(240,128,143,0.164) 43%,rgba(240,128,143,0.087) 57%,rgba(240,128,143,0.037) 71%,rgba(240,128,143,0.011) 86%,rgba(240,128,143,0) 100%),
+    radial-gradient(70% 50% at 96% 60%,rgba(143,125,255,0.26) 0%,rgba(143,125,255,0.238) 14%,rgba(143,125,255,0.183) 29%,rgba(143,125,255,0.118) 43%,rgba(143,125,255,0.063) 57%,rgba(143,125,255,0.027) 71%,rgba(143,125,255,0.008) 86%,rgba(143,125,255,0) 100%),
+    radial-gradient(100% 56% at 4% -6%,rgba(42,91,192,0.46) 0%,rgba(42,91,192,0.422) 14%,rgba(42,91,192,0.324) 29%,rgba(42,91,192,0.209) 43%,rgba(42,91,192,0.111) 57%,rgba(42,91,192,0.048) 71%,rgba(42,91,192,0.014) 86%,rgba(42,91,192,0) 100%),
+    linear-gradient(176deg,#10234f 0%,#112350 10%,#132450 20%,#142451 30%,#152452 40%,#192654 48.8%,#1c2757 57.5%,#202959 66.2%,#232a5c 75%,#282b5d 81.2%,#2c2d5e 87.5%,#312e5f 93.8%,#352f60 100%);
+  --scene:linear-gradient(0deg,rgba(10,16,41,0.95) 0%,rgba(10,16,41,0.88) 12%,rgba(10,16,41,0.704) 24%,rgba(10,16,41,0.475) 36%,rgba(10,16,41,0.246) 48%,rgba(10,16,41,0.07) 60%,rgba(10,16,41,0) 72%),
+    radial-gradient(30% 17% at 58% 36%,rgba(255,227,207,0.85) 0%,rgba(255,227,207,0.779) 14%,rgba(255,227,207,0.6) 29%,rgba(255,227,207,0.386) 43%,rgba(255,227,207,0.206) 57%,rgba(255,227,207,0.088) 71%,rgba(255,227,207,0.026) 86%,rgba(255,227,207,0) 100%),
+    radial-gradient(85% 34% at 56% 38%,rgba(255,159,168,0.9) 0%,rgba(255,159,168,0.825) 14%,rgba(255,159,168,0.635) 29%,rgba(255,159,168,0.409) 43%,rgba(255,159,168,0.218) 57%,rgba(255,159,168,0.093) 71%,rgba(255,159,168,0.028) 86%,rgba(255,159,168,0) 100%),
+    radial-gradient(80% 80% at 10% -6%,rgba(42,98,216,0.6) 0%,rgba(42,98,216,0.55) 14%,rgba(42,98,216,0.423) 29%,rgba(42,98,216,0.273) 43%,rgba(42,98,216,0.145) 57%,rgba(42,98,216,0.062) 71%,rgba(42,98,216,0.019) 86%,rgba(42,98,216,0) 100%),
+    linear-gradient(180deg,#14306f 0%,#1e397b 4.5%,#294287 9%,#334b93 13.5%,#3d549f 18%,#525ea5 21.2%,#6668ac 24.5%,#7b72b2 27.8%,#8f7bb8 31%,#a584b5 33.5%,#bb8bb0 36%,#d193ac 38.5%,#e79aa6 41%,#bd8399 44.2%,#956c8c 47.5%,#6f567e 50.8%,#4b3f70 54%,#3a345f 65.5%,#2a284f 77%,#1b1e3f 88.5%,#0c1330 100%);
+  --flare:radial-gradient(70% 2.6% at 58% 36%,rgba(223,233,255,0.55) 0%,rgba(223,233,255,0.504) 14%,rgba(223,233,255,0.388) 29%,rgba(223,233,255,0.25) 43%,rgba(223,233,255,0.133) 57%,rgba(223,233,255,0.057) 71%,rgba(223,233,255,0.017) 86%,rgba(223,233,255,0) 100%);
+}
+/* 落日沙海：浅色，杏色、赭红和一点梅紫 */
+[data-look="dune"]{
+  color-scheme:light;
+  --bg:#fdeedd; --card:rgba(255,252,247,.82); --menu:#fffaf3; --text:#35191a; --text2:#573331; --text3:#643f38; --border:rgba(140,70,45,.20); --input:#a8755f; --muted:rgba(165,85,50,.10); --muted2:rgba(150,80,60,.26); --primary:#7a2f5c; --primary-h:#65244b; --on-primary:#ffffff; --ring:#7a2f5c; --red:#c2123a; --red-border:rgba(194,18,58,.35); --green:#17683a; --orange:#944000;
+  --shadow:0 1px 3px rgba(60,30,20,.14);
+  --fill:var(--muted); --fill2:var(--muted2); --sep:var(--border); --blue:var(--primary); --blue-tint:var(--muted);
+  --btn:linear-gradient(100deg,#6a2a63 0%,#752c61 13.8%,#802e5f 27.5%,#8b305d 41.2%,#97315a 55%,#9f3655 66.2%,#a73b4e 77.5%,#b03f47 88.8%,#b8433f 100%);
+  --sky:radial-gradient(95% 52% at 104% 102%,rgba(255,154,98,0.5) 0%,rgba(255,154,98,0.458) 14%,rgba(255,154,98,0.353) 29%,rgba(255,154,98,0.227) 43%,rgba(255,154,98,0.121) 57%,rgba(255,154,98,0.052) 71%,rgba(255,154,98,0.016) 86%,rgba(255,154,98,0) 100%),
+    radial-gradient(75% 48% at -8% 74%,rgba(233,138,160,0.34) 0%,rgba(233,138,160,0.312) 14%,rgba(233,138,160,0.24) 29%,rgba(233,138,160,0.154) 43%,rgba(233,138,160,0.082) 57%,rgba(233,138,160,0.035) 71%,rgba(233,138,160,0.011) 86%,rgba(233,138,160,0) 100%),
+    radial-gradient(90% 46% at 28% -4%,rgba(255,246,221,0.9) 0%,rgba(255,246,221,0.825) 14%,rgba(255,246,221,0.635) 29%,rgba(255,246,221,0.409) 43%,rgba(255,246,221,0.218) 57%,rgba(255,246,221,0.093) 71%,rgba(255,246,221,0.028) 86%,rgba(255,246,221,0) 100%),
+    linear-gradient(170deg,#fff1dc 0%,#ffeed7 11.2%,#feead2 22.5%,#fee7cd 33.8%,#fde3c8 45%,#fcddc2 58.8%,#fbd8bd 72.5%,#f9d2b7 86.2%,#f8cdb2 100%);
+  --scene:linear-gradient(0deg,rgba(42,15,28,0.95) 0%,rgba(42,15,28,0.88) 12%,rgba(42,15,28,0.704) 25%,rgba(42,15,28,0.475) 37%,rgba(42,15,28,0.246) 49%,rgba(42,15,28,0.07) 62%,rgba(42,15,28,0) 74%),
+    radial-gradient(14% 27% at 66% 33%,rgba(255,240,196,0.95) 0%,rgba(255,240,196,0.871) 14%,rgba(255,240,196,0.67) 29%,rgba(255,240,196,0.431) 43%,rgba(255,240,196,0.23) 57%,rgba(255,240,196,0.099) 71%,rgba(255,240,196,0.03) 86%,rgba(255,240,196,0) 100%),
+    radial-gradient(46% 52% at 66% 36%,rgba(255,179,71,0.9) 0%,rgba(255,179,71,0.825) 14%,rgba(255,179,71,0.635) 29%,rgba(255,179,71,0.409) 43%,rgba(255,179,71,0.218) 57%,rgba(255,179,71,0.093) 71%,rgba(255,179,71,0.028) 86%,rgba(255,179,71,0) 100%),
+    radial-gradient(75% 90% at 4% -4%,rgba(122,47,120,0.65) 0%,rgba(122,47,120,0.596) 14%,rgba(122,47,120,0.458) 29%,rgba(122,47,120,0.295) 43%,rgba(122,47,120,0.158) 57%,rgba(122,47,120,0.068) 71%,rgba(122,47,120,0.02) 86%,rgba(122,47,120,0) 100%),
+    linear-gradient(178deg,#5a2a6a 0%,#6e326b 5%,#84386b 10%,#9a3e6b 15%,#b0436a 20%,#c05365 24.2%,#cf625f 28.5%,#e07156 32.8%,#f0804a 37%,#e57543 40.5%,#da6a3c 44%,#cf5f36 47.5%,#c4542f 51%,#9f432e 63.2%,#7b332b 75.5%,#5a2326 87.8%,#3a1420 100%);
+  --flare:radial-gradient(70% 2.6% at 66% 33%,rgba(255,243,208,0.65) 0%,rgba(255,243,208,0.596) 14%,rgba(255,243,208,0.458) 29%,rgba(255,243,208,0.295) 43%,rgba(255,243,208,0.158) 57%,rgba(255,243,208,0.068) 71%,rgba(255,243,208,0.02) 86%,rgba(255,243,208,0) 100%);
+}
+/* 晨雾胶片：浅色，雾蓝、米白和淡桃色 */
+[data-look="mist"]{
+  color-scheme:light;
+  --bg:#eaf0f3; --card:rgba(255,255,255,.80); --menu:#fbfdfe; --text:#16303c; --text2:#36505c; --text3:#425963; --border:rgba(50,95,115,.18); --input:#6f909d; --muted:rgba(60,110,130,.09); --muted2:rgba(60,105,125,.25); --primary:#1f5a71; --primary-h:#194e63; --on-primary:#ffffff; --ring:#1b5268; --red:#c41f45; --red-border:rgba(196,31,69,.35); --green:#176b41; --orange:#9a4300;
+  --shadow:0 1px 3px rgba(60,30,20,.14);
+  --fill:var(--muted); --fill2:var(--muted2); --sep:var(--border); --blue:var(--primary); --blue-tint:var(--muted);
+  --btn:linear-gradient(100deg,#1d5a75 0%,#216078 15%,#26667b 30%,#2a6c7d 45%,#2f7280 60%,#36747e 70%,#3d767c 80%,#44787a 90%,#4a7a78 100%);
+  --sky:radial-gradient(95% 50% at 104% 100%,rgba(255,195,168,0.55) 0%,rgba(255,195,168,0.504) 14%,rgba(255,195,168,0.388) 29%,rgba(255,195,168,0.25) 43%,rgba(255,195,168,0.133) 57%,rgba(255,195,168,0.057) 71%,rgba(255,195,168,0.017) 86%,rgba(255,195,168,0) 100%),
+    radial-gradient(85% 55% at -6% 14%,rgba(179,217,228,0.62) 0%,rgba(179,217,228,0.568) 14%,rgba(179,217,228,0.437) 29%,rgba(179,217,228,0.282) 43%,rgba(179,217,228,0.15) 57%,rgba(179,217,228,0.064) 71%,rgba(179,217,228,0.019) 86%,rgba(179,217,228,0) 100%),
+    radial-gradient(70% 34% at 62% 34%,rgba(255,255,255,0.7) 0%,rgba(255,255,255,0.642) 14%,rgba(255,255,255,0.494) 29%,rgba(255,255,255,0.318) 43%,rgba(255,255,255,0.17) 57%,rgba(255,255,255,0.073) 71%,rgba(255,255,255,0.022) 86%,rgba(255,255,255,0) 100%),
+    linear-gradient(168deg,#dceaf0 0%,#e0ecf0 11.2%,#e3edf1 22.5%,#e7eff1 33.8%,#eaf0f1 45%,#edeeec 58.8%,#f0ebe8 72.5%,#f3e9e3 86.2%,#f6e6de 100%);
+  --scene:linear-gradient(0deg,rgba(14,37,48,0.96) 0%,rgba(14,37,48,0.889) 13%,rgba(14,37,48,0.711) 25%,rgba(14,37,48,0.48) 38%,rgba(14,37,48,0.249) 51%,rgba(14,37,48,0.071) 63%,rgba(14,37,48,0) 76%),
+    radial-gradient(24% 28% at 70% 32%,rgba(255,244,230,0.95) 0%,rgba(255,244,230,0.871) 14%,rgba(255,244,230,0.67) 29%,rgba(255,244,230,0.431) 43%,rgba(255,244,230,0.23) 57%,rgba(255,244,230,0.099) 71%,rgba(255,244,230,0.03) 86%,rgba(255,244,230,0) 100%),
+    radial-gradient(60% 46% at 70% 36%,rgba(255,198,164,0.85) 0%,rgba(255,198,164,0.779) 14%,rgba(255,198,164,0.6) 29%,rgba(255,198,164,0.386) 43%,rgba(255,198,164,0.206) 57%,rgba(255,198,164,0.088) 71%,rgba(255,198,164,0.026) 86%,rgba(255,198,164,0) 100%),
+    radial-gradient(70% 90% at 8% 0%,rgba(111,176,196,0.6) 0%,rgba(111,176,196,0.55) 14%,rgba(111,176,196,0.423) 29%,rgba(111,176,196,0.273) 43%,rgba(111,176,196,0.145) 57%,rgba(111,176,196,0.062) 71%,rgba(111,176,196,0.019) 86%,rgba(111,176,196,0) 100%),
+    linear-gradient(178deg,#4f8ea6 0%,#6199ae 5.5%,#72a5b6 11%,#83b0be 16.5%,#94bcc6 22%,#aabec1 26%,#bfc0bb 30%,#d3c2b5 34%,#e6c3ae 38%,#cbb6a9 41.5%,#b0a9a4 45%,#959c9e 48.5%,#7a8f98 52%,#607781 64%,#475f6a 76%,#2f4954 88%,#17333f 100%);
+  --flare:radial-gradient(70% 2.6% at 70% 32%,rgba(255,255,255,0.5) 0%,rgba(255,255,255,0.458) 14%,rgba(255,255,255,0.353) 29%,rgba(255,255,255,0.227) 43%,rgba(255,255,255,0.121) 57%,rgba(255,255,255,0.052) 71%,rgba(255,255,255,0.016) 86%,rgba(255,255,255,0) 100%);
+}
+/* 面板里“原来的样子”那一格 */
+.look-pick[data-look="classic"]{ --scene:linear-gradient(120deg,#533afd 0%,#7a5cff 45%,#f96bee 100%); --flare:none; }
+
+/* 整页背景放在单独一层，不跟着滚动重画，旧电脑上滚动也不卡；looks_grain.png 是很淡的胶片颗粒，顺便盖掉色带 */
+:root[data-look]{ background:var(--bg); }
+:root[data-look] body{ background:transparent; }
+:root[data-look] body::before{ content:""; position:fixed; top:0; right:0; bottom:0; left:0; z-index:-1; pointer-events:none; background:url(looks_grain.png),var(--sky); }
+:root[data-look] .menu{ background:var(--menu); }
+:root[data-look] .icon-btn{ background:var(--card); }
+:root[data-look] .split-box select option{ background:var(--menu); color:var(--text); }
+:root[data-look] ::-webkit-scrollbar-thumb{ background:var(--input); }
+:root[data-look] .menu .sw::after{ background:#fff; }
+
+/* 件数栏：一格宽银幕画面，字压在下面的暗部 */
+:root[data-look] .bar{ position:relative; overflow:hidden; align-items:flex-end; padding:50px 14px 10px; background:url(looks_grain.png),var(--scene); box-shadow:var(--shadow),inset 0 0 0 1px rgba(255,255,255,.10); }
+:root[data-look] .bar::before{ content:""; position:absolute; top:0; right:0; bottom:0; left:0; background:var(--flare); pointer-events:none; }
+:root[data-look] .bar > span{ position:relative; }
+:root[data-look] .bar #date{ opacity:1; }
+:root[data-look] .bar b{ font-size:25px; line-height:1.1; }
+
+/* 主按钮 */
+:root[data-look] button.primary,:root[data-look] .ops #printAndDownload,:root[data-look] #splitPanel .person button,:root[data-look] .todo-all,:root[data-look] body.watch .chips button.on{ background:var(--btn); border-color:transparent; }
+:root[data-look] body.watch .chips button.on small{ opacity:1; }
+:root[data-look] button.primary:hover:not(:disabled),:root[data-look] .ops #printAndDownload:hover:not(:disabled),:root[data-look] #splitPanel .person button:hover:not(:disabled){ background:var(--primary-h); }
+
+/* 提醒直接写在渐变背景上，加一块底和左边的竖线，不会被颜色盖过去。上下用透明边框不用 padding：状态栏只显示两行时，padding 里会露出半行字 */
+:root[data-look] #status.warning,:root[data-look] #pageCheck.warning,:root[data-look] #msg.warning{ border:solid transparent; border-width:6px 0; padding:0 10px; border-radius:var(--r); background:var(--menu); box-shadow:inset 3px 0 0 var(--orange); }
+:root[data-look] body.watch .live-title,:root[data-look] body.watch #history .grp{ color:var(--ring); }
+:root[data-look] #watchBtn.watching{ border-color:var(--green); }
+:root[data-look] #roundsPanel .round-files,:root[data-look] #splitPanel .split-note{ color:var(--text3); }
+
+/* 没下成的计划：深色里不能用原来的浅粉底，和提醒一样用实底加左边的红竖线 */
+:root[data-look] #lost.bad{ --lost-title:var(--red); background:var(--menu); border-color:var(--red-border); box-shadow:inset 3px 0 0 var(--red); }
+
+/* 「外观」面板 */
+#looksPanel{ background:var(--card); border:1px solid var(--border); border-radius:var(--radius); box-shadow:var(--shadow); padding:12px 14px 14px; margin:0 0 12px; }
+#looksPanel[hidden]{ display:none; }
+.looks-title{ display:flex; justify-content:space-between; align-items:center; font-weight:600; font-size:13px; margin-bottom:10px; }
+.looks-title button{ height:28px; padding:0 10px; }
+.looks{ display:grid; grid-template-columns:repeat(3,1fr); gap:10px; }
+.look{ position:relative; display:block; cursor:pointer; font-size:12px; color:var(--text2); text-align:center; }
+.look input{ position:absolute; opacity:0; width:1px; height:1px; }
+.look-pick{ display:block; height:52px; border-radius:var(--r); margin-bottom:5px; background:var(--flare),var(--scene); }
+.look-pick[data-look="classic"]{ background:var(--scene); }
+.look input:checked + .look-pick{ outline:2px solid var(--ring); outline-offset:2px; }
+.look input:focus-visible + .look-pick{ outline:3px solid var(--text); outline-offset:2px; }
+.look input:checked ~ .look-name{ color:var(--text); font-weight:600; }
+.look input:checked ~ .look-name::before{ content:"✓ "; }
+
+/* 打开时光慢慢亮起来一次就停，不循环；电脑设了“减少动画”就不动 */
+@media (prefers-reduced-motion:no-preference){
+  :root[data-look] .bar::before{ animation:look-light 1.6s ease-out 1 both; }
+  @keyframes look-light{ from{ opacity:0; transform:translateX(-7%); } to{ opacity:1; transform:none; } }
+}
+/* 系统开了高对比度：不要画面，按系统的颜色来 */
+@media (forced-colors:active){ :root[data-look] body::before,:root[data-look] .bar::before{ display:none; } }

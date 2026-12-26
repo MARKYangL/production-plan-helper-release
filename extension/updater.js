@@ -13,7 +13,7 @@ const UPDATE_QUIET_MS = 30000;            // 刚做完事的 30 秒内不换
 const UPDATE_WINDOW_IDLE_MS = 10 * 60000; // 插件窗口开着但这么久没人动，就当没人在用
 const HELPER_SILENT_MS = 10 * 60000;      // 整理转PS 这么久一点动静都没有，就当它已经卡死
 const UPDATE_LIMITS = { disk: 5000, version: 15000, zip: 40000, check: 75000, apply: 75000, confirm: 45000, busy: 70000, page: 5000 };
-const UPDATE_BLOCKS = ["downloadOrderManuscript", "runZhuanPS", "reprintDownload", "startReprint", "startGroupWatch", "startPlanDownload", "startPrintThenDownload", "startContinuePrint"];
+const UPDATE_BLOCKS = ["downloadOrderManuscript", "runZhuanPS", "reprintDownload", "startReprint", "startGroupWatch", "startPlanDownload", "startPrintThenDownload", "startContinuePrint", "retryPlans"];
 // 这几种要人处理一下，第一次出现时右下角说一声；没网之类的不打扰
 const UPDATE_TELL = ["denied", "folder", "readonly", "bad"];
 const INSTALLER = "安装打印计划插件.bat";    // 装插件和本地助手的安装文件（local_helper/install.ps1）
@@ -122,6 +122,7 @@ async function updateBusyReason(ignorePopup) {
   if (printSession || closingPrintTabs) return "正在继续打印";
   if (reprintRunning || orderDownloads) return "正在补图";
   if ((zhuanpsPort || zhuanpsAgain) && Date.now() - zhuanpsSeenAt < HELPER_SILENT_MS) return "正在整理转PS";
+  if (await ledgerBusy()) return "有计划还在下";
   if (watchTicking) return "盯新计划正在检查";       // 盯新计划开着没关系：趁两次检查之间换，换完接着盯
   const st = await chrome.storage.local.get([AUTO_KEY, DOWNLOAD_STATE_KEY]);
   if (st[AUTO_KEY] && Date.now() - st[AUTO_KEY].startedAt < 3 * 3600000) return "还在等压缩包下完";

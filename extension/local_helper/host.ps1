@@ -75,11 +75,14 @@ if ($msg.type -eq "run") {
   $sink = { param($t) $lines.Add([string]$t); Send-Msg @{ type = "log"; text = [string]$t } }
   # 进度只显示、不记进最后的结果（转PS 时会一直变）
   $prog = { param($t) Send-Msg @{ type = "progress"; text = [string]$t } }
+  # 每个压缩包弄成什么样（插件按计划记账用）
+  $plans = New-Object System.Collections.Generic.List[object]
+  $report = { param($r) $plans.Add($r) }
   $dl = ""
   if ($msg.downloads) { $dl = [string]$msg.downloads }
   try {
-    $null = & (Join-Path $PSScriptRoot "zhengli_zhuanps.ps1") -NoPause -Out $sink -Progress $prog -Downloads $dl -Check:([bool]$msg.check) -Quiet:([bool]$msg.quiet) -Wait:([bool]$msg.wait) -DatesJson ([string]$msg.dates)
-    Send-Msg @{ type = "done"; ok = $true; text = ($lines -join "`n") }
+    $null = & (Join-Path $PSScriptRoot "zhengli_zhuanps.ps1") -NoPause -Out $sink -Progress $prog -Downloads $dl -Check:([bool]$msg.check) -Quiet:([bool]$msg.quiet) -Wait:([bool]$msg.wait) -DatesJson ([string]$msg.dates) -ExpectJson ([string]$msg.expect) -FoldersJson ([string]$msg.folders) -AgainJson ([string]$msg.again) -Report $report
+    Send-Msg @{ type = "done"; ok = $true; text = ($lines -join "`n"); plans = $plans.ToArray() }
   } catch {
     Send-Msg @{ type = "done"; ok = $false; text = (($lines -join "`n") + "`n出错：" + $_.Exception.Message) }
   }

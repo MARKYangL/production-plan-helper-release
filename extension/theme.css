@@ -129,3 +129,14 @@ body.watch .live-title{ color:var(--primary); }
 body.watch #history .grp{ color:var(--primary); }
 body.watch #history li{ border-top:1px solid var(--border); }
 body.watch .opt{ gap:8px; }
+/* 没下成的计划（lost.js） */
+#lost{ background:var(--card); border:1px solid var(--border); border-radius:var(--radius); box-shadow:var(--shadow); padding:10px 14px; margin:0 0 10px; font-size:12px; }
+#lost[hidden]{ display:none; }
+#lost.bad{ background:var(--red-tint); border-color:var(--red); }
+#lost .lost-title{ color:var(--lost-title,#b3123f); font-weight:600; font-size:14px; }
+#lost .lost-items{ margin:6px 0 10px; padding:0; list-style:none; max-height:170px; overflow:auto; }
+#lost .lost-items li{ padding:3px 0; }
+#lost .lost-items b{ font-weight:600; margin-right:8px; }
+#lost .lost-items span{ color:var(--text2); }
+#lost .lost-btns{ display:flex; align-items:center; gap:8px; }
+#lost.bad .lost-trying{ margin-top:8px; color:var(--text2); }

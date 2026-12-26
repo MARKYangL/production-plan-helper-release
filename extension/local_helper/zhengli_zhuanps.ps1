@@ -19,6 +19,10 @@ param(
   [int]$PollMs = 1500,             # 等的时候，隔多久看一次
   [string]$Photoshop = "",         # 指定 Photoshop 程序（不填就自动找；也可以用环境变量 ZHUANPS_PHOTOSHOP 指定）
   [string]$StateDir = "",
+  [string]$ExpectJson = "",        # 插件给的：这次一定要整理到的压缩包（完整路径，一个 JSON 数组）；不在下载文件夹里的也整理
+  [string]$FoldersJson = "",       # 插件给的：数一数这些计划文件夹里还有几张没转成 PSD
+  [string]$AgainJson = "",         # 插件给的：你点了「再试一次」，这些计划文件夹里没转成的重新转（试过两次的也转）
+  [scriptblock]$Report = $null,    # 每个压缩包弄成什么样，交给插件记账
   [string]$DatesJson = ""          # 插件给的「压缩包名 → 计划日期(M.D)」，最准；没有时才看下载地址           # 放「还没转好的图片清单」的文件夹（不填就用 本机应用数据\生产计划助手）
 )
 
@@ -81,6 +85,15 @@ function Get-PlanDate($zip) {
   return $null
 }
 
+# Windows 文件名不能有 \ / : * ? " < > | 等字符（例如“28*35”），和 WinRAR 一样换成 _
+function Get-SafeName([string]$name) {
+  $n = ($name -replace '[<>:"/\\|?*\x00-\x1F]', '_').TrimEnd(' ', '.')
+  if (-not $n) { $n = "未命名" }
+  # CON、PRN、AUX、NUL、COM1～9、LPT1～9 是 Windows 保留名，不能当文件名，前面加 _
+  if (([IO.Path]::GetFileNameWithoutExtension($n)) -match '^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$') { $n = "_" + $n }
+  return $n
+}
+
 function Get-ChinaDate {
   $d = [DateTime]::UtcNow.AddHours(8)
   return ("{0}.{1}" -f $d.Month, $d.Day)
@@ -121,6 +134,16 @@ function Get-PsProgIds([string]$exe) {
   } catch {}
   if (@(Find-PhotoshopAll).Count -le 1) { $ids += "Photoshop.Application" }
   return $ids
+}
+
+# 插件给的 JSON 数组 → 字符串数组
+function Read-List([string]$json) {
+  if (-not $json) { return @() }
+  try { return @((ConvertFrom-Json $json) | ForEach-Object { [string]$_ } | Where-Object { $_ }) } catch { return @() }
+}
+# 这个文件夹里还没转成 PSD 的图片
+function Get-Unconverted([string]$dir) {
+  return @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.(png|jpe?g|tiff?)$' -and -not (Test-Path -LiteralPath (Get-PsdPath $_.FullName)) } | ForEach-Object { $_.FullName })
 }
 
 function Write-Utf8Bom([string]$path, [string]$text) {
@@ -192,6 +215,26 @@ Say "下载文件夹：$dl"
 $since = (Get-Date).AddHours(-$Hours)
 $zips = @(Get-ChildItem -LiteralPath $dl -File -Filter *.zip | Where-Object { $_.LastWriteTime -ge $since -and $_.Name -match '【[^】]*】(\s*\(\d+\))?\.zip$' } | Sort-Object Name)
 
+# 插件说下好了的压缩包：下到别的文件夹里的也一起整理；已经整理过、移走了的找出来报一声
+$results = New-Object System.Collections.Generic.List[object]
+foreach ($path in @(Read-List $ExpectJson)) {
+  if (@($zips | Where-Object { $_.FullName -eq $path }).Count) { continue }
+  if (Test-Path -LiteralPath $path) { $zips += Get-Item -LiteralPath $path; continue }
+  $name = [IO.Path]::GetFileName($path)
+  $base = [IO.Path]::GetFileNameWithoutExtension($name) -replace '\s*\(\d+\)$', ''
+  # 别的地方已经有同名的在这次整理里（比如你挪到了下载文件夹）就不用找了
+  if (@($zips | Where-Object { $_.Name -eq $name }).Count) { continue }
+  foreach ($day in @(Get-ChildItem -LiteralPath (Join-Path $dl "已解压压缩包") -Directory -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)) {
+    if (-not (Test-Path -LiteralPath (Join-Path $day.FullName $name))) { continue }
+    $dir = Join-Path (Join-Path (Join-Path $dl $day.Name) (Get-GroupName (Get-PlanName $base))) (Get-SafeName $base)
+    if (Test-Path -LiteralPath $dir) {
+      $n = @(Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Name -match '\.(png|jpe?g|tiff?|psd)$' }).Count
+      $results.Add(@{ zip = $name; folder = $dir; opened = $true; images = $n; bad = 0; why = "" })
+      break
+    }
+  }
+}
+
 if ($zips.Count -eq 0) {
   Say "没有找到最近 $Hours 小时下载的计划压缩包（名字里带【仓库】的 .zip）。"
 } else {
@@ -202,15 +245,7 @@ $newFiles = New-Object System.Collections.Generic.List[string]
 $summary = @{}
 $problems = @()
 $folders = @{}
-# Windows 文件名不能有 \ / : * ? " < > | 等字符（例如“28*35”），和 WinRAR 一样换成 _
-function Get-SafeName([string]$name) {
-  $n = ($name -replace '[<>:"/\\|?*\x00-\x1F]', '_').TrimEnd(' ', '.')
-  if (-not $n) { $n = "未命名" }
-  # CON、PRN、AUX、NUL、COM1～9、LPT1～9 是 Windows 保留名，不能当文件名，前面加 _
-  if (([IO.Path]::GetFileNameWithoutExtension($n)) -match '^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$') { $n = "_" + $n }
-  return $n
-}
-
+$broken = @()
 foreach ($zip in $zips) {
   $plan = Get-PlanName $zip.BaseName
   $group = Get-GroupName $plan
@@ -224,10 +259,12 @@ foreach ($zip in $zips) {
   $planFolder = Get-SafeName ($zip.BaseName -replace '\s*\(\d+\)$', '')
   $target = Join-Path $groupDir $planFolder
   $folders[$root] = $dateFrom
-  $count = 0; $skipped = 0; $renamed = 0; $bad = @()
+  $count = 0; $skipped = 0; $renamed = 0; $bad = @(); $opened = $false
   try {
     New-Item -ItemType Directory -Force -Path $target | Out-Null
+    $part = Join-Path $target "~jieya.tmp"
     $archive = [System.IO.Compression.ZipFile]::Open($zip.FullName, [System.IO.Compression.ZipArchiveMode]::Read, [System.Text.Encoding]::UTF8)
+    $opened = $true
     try {
       foreach ($entry in $archive.Entries) {
         if (-not $entry.Name) { continue }                       # 文件夹
@@ -243,14 +280,17 @@ foreach ($zip in $zips) {
             if ((Test-Path -LiteralPath (Join-Path $dir $name)) -or (Test-Path -LiteralPath (Join-Path $dir ($base + ".psd")))) { $done = $true }
           }
           if ($done) { $skipped++; continue }
-          [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $dest, $false)
+          # 先解压成临时文件，大小对了再改成正式名字：解压到一半断电、磁盘满，不会留下半张图被当成「已经解压过」
+          [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $part, $true)
+          if ((Get-Item -LiteralPath $part).Length -ne $entry.Length) { throw "解压出来的大小不对" }
+          [IO.File]::Move($part, $dest)
           $newFiles.Add($dest); $count++
           if ($name -ne $entry.Name) { $renamed++ }
         } catch {
           $bad += ("{0}（{1}）" -f $entry.Name, $_.Exception.Message)
         }
       }
-    } finally { $archive.Dispose() }
+    } finally { $archive.Dispose(); if (Test-Path -LiteralPath $part) { try { Remove-Item -LiteralPath $part -Force } catch {} } }
   } catch {
     $bad += ("打不开压缩包（{0}）" -f $_.Exception.Message)
   }
@@ -264,7 +304,12 @@ foreach ($zip in $zips) {
   $note = ""
   if ($extra.Count) { $note = "（" + ($extra -join "，") + "）" }
   Say ("  {0} → {1}：新解压 {2} 张{3}" -f $plan, $key, $count, $note)
-  if ($bad.Count) {
+  $results.Add(@{ zip = $zip.Name; folder = $target; opened = $opened; images = ($count + $skipped); bad = $bad.Count; why = [string]($bad | Select-Object -First 1) })
+  if (-not $opened) {
+    # 打不开的（多半没下全）：先记着。同一个压缩包又下了一份好的，就把这份挪开，不用再管
+    $broken += @{ Zip = $zip; Base = $planFolder; Date = $date; Why = $bad[0] }
+    if (@(Get-ChildItem -LiteralPath $target -Force).Count -eq 0) { try { Remove-Item -LiteralPath $target } catch {} }
+  } elseif ($bad.Count) {
     # 有图没解压出来：压缩包留在原处，处理好后再运行一次即可（已解压的会自动跳过）
     $problems += ("  {0}：{1} 张没解压出来，压缩包留在原处：" -f $zip.Name, $bad.Count)
     foreach ($b in ($bad | Select-Object -First 5)) { $problems += ("    " + $b) }
@@ -279,6 +324,20 @@ foreach ($zip in $zips) {
   }
 }
 
+foreach ($x in $broken) {
+  $good = @($results | Where-Object { $_.opened -and -not $_.bad -and (Split-Path -Leaf $_.folder) -eq $x.Base }).Count
+  if ($good) {
+    try {
+      $asideDir = Join-Path (Join-Path $dl "已解压压缩包") "没下全的（已经重新下好）"
+      New-Item -ItemType Directory -Force -Path $asideDir | Out-Null
+      Move-Item -LiteralPath $x.Zip.FullName -Destination (Get-FreePath (Join-Path $asideDir $x.Zip.Name))
+      continue
+    } catch {}
+  }
+  $problems += ("  {0}：1 张没解压出来，压缩包留在原处：" -f $x.Zip.Name)
+  $problems += ("    " + $x.Why)
+}
+
 Say ""
 if ($summary.Count) {
   Say "解压分组完成："
@@ -291,6 +350,7 @@ if ($problems.Count) { Say "有问题的压缩包："; foreach ($p in $problems)
 $images = @($newFiles | Where-Object { $_ -match '\.(png|jpe?g|tiff?)$' })
 $tmp = $env:TEMP
 if (-not $tmp) { $tmp = [IO.Path]::GetTempPath() }
+$elsewhere = $false       # 动作把 PSD 存到了别的地方：图片旁边看不到，不算没转成
 $listPath = Join-Path $tmp "zhengli_zhuanps_list.txt"
 $markPath = Join-Path $tmp "zhengli_zhuanps_done.txt"
 $errPath = Join-Path $tmp "zhengli_zhuanps_errors.txt"
@@ -298,11 +358,13 @@ $startPath = Join-Path $tmp "zhengli_zhuanps_start.txt"
 $howPath = Join-Path $tmp "zhengli_zhuanps_how.txt"
 
 $nowTicks = [DateTime]::UtcNow.Ticks
+$again = @{}
+foreach ($dir in @(Read-List $AgainJson)) { foreach ($f in @(Get-Unconverted $dir)) { $again[$f] = $true } }
 $keep = New-Object System.Collections.Generic.List[object]
 $seen = @{}
 $gaveUp = @()
 foreach ($e in @(Read-Pending)) {
-  if ($seen.ContainsKey($e.Path)) { continue }
+  if ($seen.ContainsKey($e.Path) -or $again.ContainsKey($e.Path)) { continue }
   if (-not (Test-Path -LiteralPath $e.Path)) { continue }                          # 图片已经不在了
   if (Test-Path -LiteralPath (Get-PsdPath $e.Path)) { continue }                    # 已经转好了
   if (($nowTicks - $e.At) -gt ([TimeSpan]::FromDays(3)).Ticks) { continue }         # 三天前的不再管
@@ -311,7 +373,7 @@ foreach ($e in @(Read-Pending)) {
   $keep.Add($e)
 }
 $carried = $keep.Count
-foreach ($f in $images) {
+foreach ($f in ($images + @($again.Keys | Sort-Object))) {
   if (-not $seen.ContainsKey($f)) { $seen[$f] = $true; $keep.Add(@{ Tries = 0; At = $nowTicks; Path = $f }) }
 }
 $todo = @($keep | ForEach-Object { $_.Path })
@@ -469,6 +531,7 @@ app.bringToFront();
         Say ("转PS 完成：{0} 张。" -f $total)
       } elseif ($outcome -eq "mark" -and $done -eq 0) {
         # Photoshop 说转完了，但图片旁边一个 PSD 都没有：多半是动作把 PSD 存到了别的地方，不当成失败
+        $elsewhere = $true
         Write-Pending @()
         Say ("Photoshop 转完了 {0} 张（没在图片旁边看到 PSD，可能存到了别的地方）。" -f $total)
       } elseif ($outcome -eq "mark") {
@@ -479,6 +542,18 @@ app.bringToFront();
         Say ("Photoshop 已经 {0} 秒没有转出新的 PSD（转好 {1}/{2} 张）。可能 Photoshop 没打开，或者在等你点提示框。没转好的下次整理时会自动再试。" -f $IdleSeconds, $done, $total)
       }
     }
+  }
+}
+
+# 每个压缩包弄成什么样，告诉插件。left：还有几张没转成 PSD
+if ($Report) {
+  foreach ($dir in @(Read-List $FoldersJson)) {
+    if (@($results | Where-Object { $_.folder -eq $dir }).Count -eq 0) { $results.Add(@{ zip = ""; folder = $dir; opened = $true; images = 0; bad = 0; why = "" }) }
+  }
+  foreach ($r in $results) {
+    $r.left = @(Get-Unconverted $r.folder).Count
+    if ($elsewhere) { $r.left = 0 }
+    & $Report $r
   }
 }
 

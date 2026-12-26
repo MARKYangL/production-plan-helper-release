@@ -52,6 +52,8 @@
     [hidden] { display:none !important; }
   </style>
   <link rel="stylesheet" href="theme.css">
+  <link rel="stylesheet" href="looks.css">
+  <script src="looks.js"></script>
 </head>
 <body class="watch">
   <header>
@@ -59,6 +61,7 @@
     <h1>盯新计划</h1>
   </header>
 
+  <div id="lost" role="alert" hidden></div>
   <div id="msg" class="hint" hidden></div>
 
   <!-- 正在盯 -->
@@ -108,6 +111,7 @@
   </section>
 
   <script src="plan_reader.js"></script>
+  <script src="lost.js"></script>
   <script src="watch.js"></script>
 </body>
 </html>
