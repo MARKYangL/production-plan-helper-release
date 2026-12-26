@@ -210,15 +210,24 @@ function showPageCheck(result) {
   const off = total !== null && total !== sum;
   const parts = [];
   if (off) parts.push(`网页总件数 ${num(total)} 件，插件读到 ${num(sum)} 件，差 ${num(Math.abs(total - sum))} 件。${total > sum ? "可能有计划没读到（比如在下一页），打印前先对一下。" : "网页可能刚更新过，点“重新统计”再看。"}`);
-  else if (total !== null) parts.push(`网页总件数 ${num(total)} 件，对上了。`);
+  else if (total !== null) parts.push(`件数对上了：网页 ${num(total)} 件，插件也是 ${num(sum)} 件，按这个数打印就行。`);
   if (result.missing.length) parts.push(`没读到、没算进去的计划：${names(result.missing, shortTitle)}。`);
   const guessed = files.filter(f => f.pieces === null);
   if (guessed.length) parts.push(`${guessed.length} 个计划没读到件数，先按订单数算：${names(guessed, code)}。`);
-  const differ = files.filter(f => Number.isFinite(f.pieces) && Number.isFinite(f.orders) && f.pieces !== f.orders);
-  if (differ.length) parts.push(`${differ.length} 个计划的件数和订单数不同：${names(differ, f => `${code(f)}（${f.pieces} 件、${f.orders} 单）`)}。`);
+  const both = files.filter(f => Number.isFinite(f.pieces) && Number.isFinite(f.orders)), counts = f => `${code(f)}（${f.pieces} 件、${f.orders} 单）`;
+  // 件数比订单数少：不该有，直接写出来
+  const fewer = both.filter(f => f.pieces < f.orders), more = both.filter(f => f.pieces > f.orders);
+  if (fewer.length) parts.push(`${fewer.length} 个计划的件数比订单数还少，打印前看一下：${names(fewer, counts)}。`);
   box.textContent = parts.join("");
-  box.className = off || result.missing.length || guessed.length ? "warning" : "hint";
-  box.hidden = !parts.length;
+  // 件数比订单数多很正常（有的订单不止 1 件）：收起来，想看再点开
+  if (more.length) {
+    const d = document.createElement("details"), s = document.createElement("summary");
+    s.textContent = `${more.length} 个计划里有的订单不止 1 件，这是正常的`;
+    d.append(s, `${more.map(counts).join("、")}。以件数为准。`);
+    box.append(d);
+  }
+  box.className = off || result.missing.length || guessed.length || fewer.length ? "warning" : "hint";
+  box.hidden = !parts.length && !more.length;
 }
 
 function render(result, savedRecord = {}) {
@@ -1034,11 +1043,85 @@ async function showUpdateBtn() {
   $("checkUpdate").textContent = trouble ? "检查更新（要处理一下）" : `检查更新（现在 ${chrome.runtime.getManifest?.().version || ""}）`;
 }
 showUpdateBtn();
+// 等后台回话最多等这么久；没回、或者后台没起来，都会变成一句话，不会一直等
+function ask(message, ms) {
+  return Promise.race([
+    Promise.resolve().then(() => chrome.runtime.sendMessage(message)).catch(e => ({ dead: true, error: e.message || String(e) })),
+    new Promise(done => setTimeout(() => done({ dead: true, error: `${ms / 1000} 秒没有回应` }), ms)),
+  ]);
+}
+// 插件后台卡死了（连招呼都不回）：重新启动插件就能好，不用人去扩展页点。10 分钟内只自己重启一次
+const PING_MS = 15000;
+async function reviveBackground() {
+  let r = await ask({ type: "updatePing" }, PING_MS);
+  // 第一次没回可能只是电脑刚睡醒或太忙：再叫一次
+  if (r?.dead) { await new Promise(done => setTimeout(done, 1000)); r = await ask({ type: "updatePing" }, PING_MS); }
+  if (!r?.dead || !chrome.runtime.reload) return true;
+  if (/message port closed|message channel closed/i.test(r.error)) return true;      // 有人接、只是没回：没死
+  const { reviveAt } = await chrome.storage.local.get("reviveAt");
+  const { updateLog: log } = await chrome.storage.local.get("updateLog");
+  await chrome.storage.local.set({ updateLog: [...(log || []), `${new Date().toLocaleString("sv-SE")} 插件后台没有回应（${r.error}）${Date.now() - (reviveAt || 0) < 600000 ? "，刚重启过，没再重启" : "，重新启动插件"}`].slice(-400) });
+  if (Date.now() - (reviveAt || 0) < 600000) return false;
+  await chrome.storage.local.set({ reviveAt: Date.now() });
+  $("status").textContent = "插件后台卡住了，正在重新启动插件。这个窗口会关掉，再打开就好。"; $("status").className = "warning";
+  setTimeout(() => chrome.runtime.reload(), 1500);
+  return false;
+}
+reviveBackground();
+
+const DEAD_TEXT = "插件后台没有反应。请在浏览器的扩展管理页，在「生产计划组别统计」上点一次「重新加载」；还不行就双击「安装打印计划插件.bat」。";
+let updateAsked = false;      // 点过「检查更新」，正在等结果
 $("checkUpdate").addEventListener("click", async () => {
-  $("status").textContent = "正在检查有没有新版…"; $("status").className = "";
-  const r = await chrome.runtime.sendMessage({ type: "checkUpdate" });
-  $("status").textContent = r?.message || "检查更新没有结果。"; $("status").className = r?.ok ? "" : "warning";
-  showUpdateBtn();
+  if (updateAsked) return;
+  updateAsked = true;
+  const show = (text, ok = true) => { $("status").textContent = text; $("status").className = ok ? "" : "warning"; };
+  show("正在检查有没有新版…");
+  const from = Date.now();
+  // 每秒照着后台记下的步骤显示：做到哪一步、过了几秒
+  const timer = setInterval(async () => {
+    const { autoUpdate: u } = await chrome.storage.local.get("autoUpdate");
+    if (updateAsked && u?.step) show(`${u.step}（${Math.round((Date.now() - from) / 1000)} 秒）`);
+  }, 1000);
+  try {
+    if (!await reviveBackground()) { if (!/正在重新启动/.test($("status").textContent)) show(DEAD_TEXT, false); return; }
+    let r = await ask({ type: "checkUpdate" }, 240000);
+    // 后台自己正好在查：等它查完，看它的结果
+    for (let i = 0; r?.status === "working" && i < 240; i++) {
+      await new Promise(done => setTimeout(done, 1000));
+      const { autoUpdate: u } = await chrome.storage.local.get("autoUpdate");
+      if (!u?.step && u?.checkedAt >= from) r = { ok: !["error", "nohelper", "offline", "download", "apply", "slow", "denied", "folder", "readonly", "bad"].includes(u.status), message: u.text };
+    }
+    updateAsked = false;
+    show(r?.dead ? DEAD_TEXT : r?.message || "检查更新没有结果，10 分钟后插件会自己再试。", !!r?.ok);
+  } finally { updateAsked = false; clearInterval(timer); showUpdateBtn(); }
+});
+
+// 更新日志：插件记的和本地助手记的放在一个文件里
+$("saveUpdateLog").addEventListener("click", async () => {
+  $("status").textContent = "正在保存更新日志…"; $("status").className = "";
+  const st = await chrome.storage.local.get(["updateLog", "autoUpdate", "helperMissing"]);
+  const helper = await new Promise(done => {
+    const timer = setTimeout(() => done({ text: "（本地助手 15 秒没有回答）" }), 15000);
+    chrome.runtime.sendNativeMessage("com.haoyipod.zhuanps", { type: "update-log" }, m => { const e = chrome.runtime.lastError?.message; clearTimeout(timer); done(m || { text: `（本地助手没有回答：${e || "没有内容"}）` }); });
+  });
+  const text = [`插件 ${chrome.runtime.getManifest().version}`, navigator.userAgent, `Windows ${helper.windows || "？"}，PowerShell ${helper.powershell || "？"}`, `现在的状态：${JSON.stringify(st.autoUpdate || {})}`, `没装本地助手：${!!st.helperMissing}`,
+    "", "===== 插件记的 =====", ...(st.updateLog || ["（还没有）"]), "", "===== 本地助手记的 =====", helper.text || ""].join("\r\n");
+  const url = URL.createObjectURL(new Blob(["\ufeff" + text], { type: "text/plain" }));
+  const a = document.createElement("a"); a.href = url; a.download = "打印计划插件_更新日志.txt"; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  $("status").textContent = "更新日志存到下载文件夹了：打印计划插件_更新日志.txt，把它发给我就行。";
+});
+
+// 窗口里有人在用，就不自动换新版（updater.js）；开着没人动不算
+for (const type of ["pointerdown", "pointermove", "keydown", "wheel"]) document.addEventListener(type, noteUsed, { passive: true });
+let usedAt = 0;
+function noteUsed() { if (Date.now() - usedAt > 15000) { usedAt = Date.now(); chrome.storage.session?.set({ windowUsedAt: usedAt }).catch(() => {}); } }
+noteUsed();
+// 自动换新版之前：记下勾选和展开的组，再打开窗口时还在
+chrome.runtime.onMessage?.addListener((message, sender, reply) => {
+  if (message?.type !== "saveSelection") return false;
+  saveSelection().then(() => reply({ ok: true }), () => reply({ ok: false }));
+  return true;
 });
 
 // 本地助手没装（或者插件文件夹换过位置）：上面出提示和「安装助手」按钮。按钮把安装文件存好并打开文件夹，双击要人来点
@@ -1052,7 +1135,7 @@ async function showHelperNotice() {
   if (!helperMissing && helperTimer) {
     clearInterval(helperTimer); helperTimer = 0;
     $("status").textContent = "本地助手装好了，自动更新和整理转PS 都能用了。"; $("status").className = "";
-    chrome.runtime.sendMessage({ type: "checkUpdate" }).then(showUpdateBtn);
+    chrome.runtime.sendMessage({ type: "checkUpdate" }).then(showUpdateBtn).catch(() => {});
   }
   if ($("helperNotice").hidden) return;
   if (!helperSaved) $("helperText").textContent = moved ? "插件文件夹换过位置，自动更新找不到它，要重装一次本地助手。" : "本地助手还没装，自动更新和整理转PS 用不了。";

@@ -4,6 +4,19 @@
 (() => {
   if (window.__planLeaveGuard) return;
   window.__planLeaveGuard = true;
+  // 插件更新后，网页里会留着上一份提醒（和插件断开了，但还在拦着关网页）。请它让位：它听到就把自己撤掉。
+  // 2.19.1 以前的不会让位：那就让它接着管「关网页时问一句」，这里只管要和插件说话的事（partial），免得问两遍。
+  // 它在不在，用它自己的「下载稿件」回话试出来：断开了的一听到就会答「请刷新」。
+  const handed = !document.dispatchEvent(new CustomEvent("hy-guard-handover", { cancelable: true }));
+  let partial = false;
+  if (window.__planLeaveTakeover && !handed) {
+    const heard = e => { if (e.data?.__hyExt === "orderDownloadResult" && e.data.reqId === "hy-probe") partial = true; };
+    window.addEventListener("message", heard);
+    window.postMessage({ __hyExt: "orderDownload", reqId: "hy-probe" }, location.origin);
+    setTimeout(() => window.removeEventListener("message", heard), 2000);
+  }
+  const off = new AbortController(), signal = off.signal;
+  document.addEventListener("hy-guard-handover", e => { if (partial) return; e.preventDefault(); off.abort(); }, { signal });
   let enabled = true;
   try {
     chrome.storage.local.get("leaveReminder").then(r => { enabled = r.leaveReminder !== false; }).catch(() => {});
@@ -19,12 +32,12 @@
   // 订单列表里点“下载稿件”：订单列表页面里的脚本够不着插件，由这里转交给插件后台
   window.addEventListener("message", e => {
     const d = e.data;
-    if (e.origin !== location.origin || !d || d.__hyExt !== "orderDownload") return;
-    const reply = r => { try { e.source.postMessage({ __hyExt: "orderDownloadResult", reqId: d.reqId, ...r }, e.origin); } catch (_) {} };
+    if (e.origin !== location.origin || !d || d.__hyExt !== "orderDownload" || d.reqId === "hy-probe") return;
+    const reply = r => { try { e.source.postMessage({ __hyExt: "orderDownloadResult", v: 2, reqId: d.reqId, ...r }, e.origin); } catch (_) {} };
     const stale = { ok: false, message: "插件刚更新过，请把这个页面刷新一次（F5）后再试。" };
     try { chrome.runtime.sendMessage({ type: "downloadOrderManuscript", no: d.no, id: d.id }).then(r => reply(r || stale)).catch(() => reply(stale)); }
     catch (_) { reply(stale); }
-  });
+  }, { signal });
 
   const shown = (el, card) => {
     for (let e = el; e && e !== card.parentElement; e = e.parentElement) {
@@ -64,7 +77,7 @@
 
   // 后台里的标签页 ×：先于网页自己的关闭处理运行，取消时拦下
   window.addEventListener("click", event => {
-    if (!enabled && !watchedHere) return;
+    if (partial || !enabled && !watchedHere) return;
     const x = event.target.closest?.(".nav-addtabs .close-tab");
     if (!x) return;
     const li = x.closest("li[id^=tab_]");
@@ -80,7 +93,7 @@
     if (plans.length) parts.push(`这个页面还有 ${plans.length} 个计划没点“继续打印”：\n${listText(plans)}`);
     if (window.confirm(`${parts.join("\n\n")}\n\n确定要关掉吗？（点“取消”留下）`)) return;
     event.preventDefault(); event.stopImmediatePropagation();
-  }, true);
+  }, { capture: true, signal });
 
   // 关浏览器标签页、刷新
   window.addEventListener("beforeunload", event => {
@@ -90,6 +103,7 @@
       if (watchedHere) chrome.runtime.sendMessage({ type: "leaveWatched" });
       if (plans.length) chrome.runtime.sendMessage({ type: "leaveUnprinted", plans });
     } catch (_) {}
+    if (partial) return;
     event.preventDefault(); event.returnValue = "";
-  });
+  }, { signal });
 })();

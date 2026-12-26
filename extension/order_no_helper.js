@@ -148,7 +148,7 @@
     return new Promise(resolve => {
       const reqId = `${Date.now()}-${++dlSeq}`;
       const done = r => { window.removeEventListener("message", onMsg); clearTimeout(timer); resolve(r); };
-      const onMsg = e => { const d = e.data; if (e.origin === location.origin && d && d.__hyExt === "orderDownloadResult" && d.reqId === reqId) done(d); };
+      const onMsg = e => { const d = e.data; if (e.origin === location.origin && d && d.__hyExt === "orderDownloadResult" && d.reqId === reqId && d.v === 2) done(d); };
       const timer = setTimeout(() => done({ ok: false, message: "没有收到插件的回应。请把这个页面刷新一次（F5）后再试。" }), 30000);
       window.addEventListener("message", onMsg);
       try { window.top.postMessage({ __hyExt: "orderDownload", reqId, no, id: String(id) }, location.origin); }

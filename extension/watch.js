@@ -123,3 +123,9 @@ chrome.storage.onChanged.addListener((c, area) => {
 });
 
 render();
+
+// 这个窗口有人在用，就不自动换新版（updater.js）；开着没人动不算
+let usedAt = 0;
+function noteUsed() { if (Date.now() - usedAt > 15000) { usedAt = Date.now(); chrome.storage.session?.set({ windowUsedAt: usedAt }).catch(() => {}); } }
+for (const type of ["pointerdown", "pointermove", "keydown", "wheel"]) document.addEventListener(type, noteUsed, { passive: true });
+noteUsed();

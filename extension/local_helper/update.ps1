@@ -9,7 +9,9 @@
 param(
   [string]$Action = "check",
   [string]$Running = "",          # 浏览器里现在跑的插件版本
-  [string]$Version = "",          # apply / watch：要换上的版本
+  [string]$Version = "",          # check：GitHub 上的版本（浏览器已经看过了；不给就自己看）；apply / watch：要换上的版本
+  [string]$ZipB64 = "",           # check：浏览器已经下载好的安装包；不给就自己下
+  [hashtable]$Sync = $null,       # 正在做哪一步，host.ps1 从这里读了告诉插件
   [string]$Target = "",           # install：装到哪个文件夹
   [switch]$Force                  # 手动点「检查更新」：以前换坏过的版本也再试一次
 )
@@ -38,6 +40,20 @@ $BackupRoot = Join-Path $Dir "backup"
 $ProbePath = Join-Path $PSScriptRoot "update_probe.txt"
 $Utf8 = New-Object System.Text.UTF8Encoding($false)
 
+# 日志：和插件里的更新日志一起导出。写不进去就算了，不能耽误更新
+function Write-Log([string]$t) {
+  try {
+    New-Dir $Dir
+    $f = Join-Path $Dir "log.txt"
+    if ((Test-Path -LiteralPath $f) -and (Get-Item -LiteralPath $f).Length -gt 200000) {
+      $lines = [IO.File]::ReadAllLines($f, $Utf8)
+      [IO.File]::WriteAllLines($f, [string[]]@($lines | Select-Object -Last 500), $Utf8)
+    }
+    [IO.File]::AppendAllText($f, ("{0} [{1} {2}] {3}`r`n" -f (Get-Date -Format "yyyy-MM-dd HH:mm:ss"), $Action, $PID, $t), $Utf8)
+  } catch {}
+}
+function Step([string]$t) { if ($Sync) { $Sync["step"] = $t }; Write-Log $t }
+
 function New-Dir([string]$p) { if (-not (Test-Path -LiteralPath $p)) { New-Item -ItemType Directory -Force -Path $p | Out-Null } }
 function Remove-Tree([string]$p) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } }
 
@@ -60,10 +76,11 @@ function Read-Manifest([string]$folder) {
 
 # 状态：phase = "" 没事 / applying 正在换文件 / waiting 换好了等新版报到 / rolledback 退回了旧版
 function Read-State {
-  $s = @{ phase = ""; from = ""; to = ""; added = @(); bad = @() }
+  $s = @{ phase = ""; from = ""; to = ""; late = 0; added = @(); bad = @() }
   try {
     $o = [IO.File]::ReadAllText($StatePath, [Text.Encoding]::UTF8) | ConvertFrom-Json
     foreach ($k in @("phase", "from", "to")) { $s[$k] = [string]$o.$k }
+    if ($o.late) { $s.late = [int]$o.late }
     foreach ($k in @("added", "bad")) { $s[$k] = @($o.$k | Where-Object { $_ } | ForEach-Object { [string]$_ }) }
   } catch {}
   return $s
@@ -159,7 +176,9 @@ function Save-Staged([string]$ver) {
   $root = Get-Staged $ver; $new = Join-Path $root "new"
   New-Dir $new
   $zip = Join-Path $root "new.zip"
-  Get-Url $ZipUrl $zip
+  if ($ZipB64) { [IO.File]::WriteAllBytes($zip, [Convert]::FromBase64String($ZipB64)) }
+  else { Step "正在下载新版 $ver…"; Get-Url $ZipUrl $zip }
+  Step "正在检查下载好的 $ver…"
   try { $archive = [IO.Compression.ZipFile]::Open($zip, [IO.Compression.ZipArchiveMode]::Read, [Text.Encoding]::UTF8) }
   catch { throw "下载的压缩包不完整" }
   try {
@@ -209,13 +228,14 @@ function New-Probe {
 # ---------------- 各个动作 ----------------
 function Invoke-Check {
   $s = Read-State
-  if ($s.phase -eq "applying") { Restore-Backup $s; $s.phase = ""; Write-State $s }     # 上次换到一半断电了：先退回旧版
+  if ($s.phase -eq "applying") { Step "上次换到一半停了，正在换回完整的旧版…"; Restore-Backup $s; $s.phase = ""; Write-State $s }
   $local = [string](Read-Manifest $Ext).version
   if ($s.phase -eq "waiting" -and $Running -eq $s.to) { $s.phase = ""; Write-State $s }
   try { $probe = New-Probe } catch { return @{ status = "readonly"; text = "插件文件夹写不进去，没法自动更新：$Ext" } }
   # 文件夹里的版本和浏览器里跑的不一样（另一个浏览器已经换过，或者手动覆盖过）：重新加载就行
   if ($Running -and (Compare-Ver $local $Running) -ne 0) { return @{ status = "reload"; version = $local; probe = $probe; text = "插件文件夹里已经是 $local，等空闲时重新加载。" } }
-  try { $remote = Get-RemoteVersion } catch { return (Get-NetProblem $_) }
+  $remote = $Version
+  if (-not $remote) { Step "正在连 GitHub…"; try { $remote = Get-RemoteVersion } catch { return (Get-NetProblem $_) } }
   if ((Compare-Ver $remote $local) -le 0) { return @{ status = "latest"; version = $local; text = "已经是最新版 $local。" } }
   if (-not $Force -and @($s.bad) -contains $remote) { return @{ status = "bad"; version = $remote; text = "新版 $remote 上次没能启动，已退回 $local，等下一个版本。" } }
   if (-not (Test-Staged $remote)) {
@@ -238,11 +258,13 @@ function Invoke-Apply {
   $s = Read-State
   $files = @(Get-Files $new)
   $old = @($files | Where-Object { Test-Path -LiteralPath (Join-Path $Ext $_) })
+  Step "正在备份 $local…"
   try { Remove-Tree $BackupRoot; New-Dir $BackupRoot; Copy-Files $Ext $BackupRoot $old }
   catch { return @{ status = "apply"; text = "旧版没备份成（$($_.Exception.Message)），先不换新版，过一会儿自动再试。" } }
   $s.phase = "applying"; $s.from = $local; $s.to = $Version
   $s.added = @($files | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Ext $_)) })
   Write-State $s
+  Step "正在换成 $Version…"
   try { Copy-Files $new $Ext $files }
   catch {
     $why = $_.Exception.Message
@@ -296,6 +318,10 @@ function Invoke-Confirm {
     $s.phase = ""; $s.bad = @($s.bad | Where-Object { $_ -ne $Running }); Write-State $s
     Remove-Tree $StagedRoot
   }
+  elseif ($s.phase -eq "rolledback" -and $Running -eq $s.to -and $s.late -lt 3) {
+    # 退回以后才来报到：新版没坏，只是启动慢。允许以后再装（最多三次，免得来回换）
+    $s.phase = ""; $s.late = $s.late + 1; $s.bad = @($s.bad | Where-Object { $_ -ne $Running }); Write-State $s
+  }
   return @{ status = "confirmed"; version = $local }
 }
 
@@ -317,6 +343,7 @@ function Invoke-Watch {
     $s.phase = "rolledback"; $s.bad = @(@($s.bad | Where-Object { $_ -ne $Version }) + $Version); Write-State $s
     return $true
   }
+  if ($done -eq $true) { Write-Log "新版 $Version 一直没有报到，已换回 $((Read-State).from)" }
   if ($done -eq $true -and $OnWindows) {
     $msg = "插件的新版 $Version 没能启动，已经自动换回原来的版本。`n`n请打开浏览器的扩展管理页，在「生产计划组别统计」上点一次「重新加载」，就能照常用。"
     $null = (New-Object -ComObject WScript.Shell).Popup($msg, 0, "生产计划组别统计", 48)
@@ -327,12 +354,15 @@ function Invoke-Watch {
 function Use-Lock([scriptblock]$body) {
   New-Dir $Dir
   $lock = $null
+  Step "正在等另一个浏览器更新完…"
   for ($t = 0; $t -lt 40 -and -not $lock; $t++) {
-    try { $lock = [IO.File]::Open((Join-Path $Dir "lock"), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
+    try { $lock = [IO.File]::Open((Join-Path $Dir "busy.lock"), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None) }
     catch { Start-Sleep -Milliseconds 500 }
   }
   if (-not $lock) { return @{ status = "offline"; text = "另一个浏览器正在更新插件，过一会儿再试。" } }
-  try { return (& $body) } finally { $lock.Dispose() }
+  try { $r = & $body; if ($r -is [hashtable]) { Write-Log ("结果：{0} {1}" -f $r.status, $r.text) }; return $r }
+  catch { Write-Log ("出错：" + $_.Exception.Message); throw }
+  finally { $lock.Dispose() }
 }
 
 switch ($Action) {

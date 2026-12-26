@@ -627,8 +627,16 @@ async function unhandPlans(ids) {
   await chrome.storage.local.set({ [GROUP_WATCH_KEY]: { ...w, handed: w.handed.filter(id => !ids.includes(id)) } });
 }
 
+// 后台重新启动（插件自动更新、浏览器重开）以后：盯新计划还开着，就接着盯
+async function resumeGroupWatch() {
+  const w = (await chrome.storage.local.get(GROUP_WATCH_KEY))[GROUP_WATCH_KEY];
+  if (!w || await chrome.alarms.get("groupWatch")) return;
+  chrome.alarms.create("groupWatch", { periodInMinutes: 1 });
+  groupWatchTick();
+}
+
 async function groupWatchTick() {
-  if (watchTicking) return;
+  if (watchTicking || updateSwapping) return;     // 正在换新版：换好以后 resumeGroupWatch 会接着盯
   watchTicking = true;
   try {
     const w = (await chrome.storage.local.get(GROUP_WATCH_KEY))[GROUP_WATCH_KEY];
@@ -1032,6 +1040,7 @@ async function downloadOrderManuscript(message, sender) {
 // 本地助手在插件文件夹的 local_helper 里，由“安装打印计划插件.bat”登记；没装时插件窗口里有“安装助手”（updater.js）。
 const HELPER = "com.haoyipod.zhuanps";
 let zhuanpsPort = null;
+let zhuanpsSeenAt = 0;      // 本地助手上次有动静的时间（卡死了的不能一直拦着自动更新）
 let zhuanpsAgain = null;    // 正在整理时又有新的压缩包下完了：记下来，这一次结束后马上再整理一次
 function runZhuanPS(downloads, check = false) {
   const title = check ? "本地助手自检" : "整理转PS";
@@ -1043,7 +1052,7 @@ function runZhuanPS(downloads, check = false) {
   let port;
   try { port = chrome.runtime.connectNative(HELPER); }
   catch (e) { return { ok: false, message: `本地助手启动失败：${e.message}` }; }
-  zhuanpsPort = port;
+  zhuanpsPort = port; zhuanpsSeenAt = Date.now();
   const lines = [];
   let finished = false;
   setPlanDownloadState(check ? "本地助手自检中…" : "整理转PS：正在找压缩包、解压分组…");
@@ -1054,6 +1063,7 @@ function runZhuanPS(downloads, check = false) {
     if (again && ok) setTimeout(() => runZhuanPS(again.downloads), 1500);
   };
   port.onMessage.addListener(m => {
+    zhuanpsSeenAt = Date.now();
     if (m?.type === "log") {
       if (m.text) lines.push(m.text);
       setPlanDownloadState(`${title} 进行中：${(lines.at(-1) || "").trim()}\n${lines.slice(-8).join("\n")}`);
@@ -1156,6 +1166,7 @@ async function showLeaveNotice(plans) {
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "pingHelper") { pingHelper().then(sendResponse); return true; }
   if (message?.type === "saveInstaller") { saveInstaller().then(sendResponse).catch(e => sendResponse({ ok: false, message: `安装文件没存下来（${e.message}）。请打开插件所在的文件夹，双击里面的「${INSTALLER}」，是一样的。` })); return true; }
+  if (message?.type === "updatePing") { sendResponse({ ok: true }); return false; }
   if (message?.type === "checkUpdate") { checkForUpdate({ manual: true }).then(sendResponse); return true; }
   // 正在换新版的一两秒里，不开始新的打印、下载、整理
   if (updateSwapping && UPDATE_BLOCKS.includes(message?.type)) { sendResponse({ ok: false, message: "插件正在换新版，几秒后再点一次。" }); return false; }

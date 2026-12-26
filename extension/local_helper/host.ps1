@@ -26,13 +26,47 @@ function Send-Msg($obj) {
 $msg = Read-Msg
 if (-not $msg) { exit }
 if ($msg.type -eq "ping") { Send-Msg @{ type = "pong"; version = "1" }; exit }
-# 自动更新：看有没有新版 / 换上新版 / 新版报到（都在 update.ps1 里）
-if ($msg.type -like "update-*") {
+# 自动更新的日志（和插件自己的那份一起导出）
+if ($msg.type -eq "update-log") {
+  $t = ""
   try {
-    $r = & (Join-Path $PSScriptRoot "update.ps1") -Action ([string]$msg.type).Substring(7) -Running ([string]$msg.running) -Version ([string]$msg.version) -Force:([bool]$msg.force) | Select-Object -Last 1
+    $f = Join-Path (Join-Path (Join-Path $env:LOCALAPPDATA "生产计划助手") "update") "log.txt"
+    $t = (@([IO.File]::ReadAllLines($f, [Text.Encoding]::UTF8)) | Select-Object -Last 300) -join "`r`n"
+  } catch { $t = "（没有日志：" + $_.Exception.Message + "）" }
+  Send-Msg @{ type = "done"; ok = $true; status = "log"; text = $t; windows = [Environment]::OSVersion.VersionString; powershell = $PSVersionTable.PSVersion.ToString() }
+  exit
+}
+# 自动更新：看有没有新版 / 换上新版 / 新版报到（都在 update.ps1 里）。
+# 放在另一条线上做，这里看着时间：不管卡在哪（找代理、杀毒软件、磁盘），到点就告诉插件停在哪一步，然后把自己关掉，不留下占着文件的进程。
+if ($msg.type -like "update-*") {
+  $limits = @{ "update-check" = 60; "update-apply" = 60; "update-confirm" = 35 }
+  $limit = 60
+  if ($limits.ContainsKey([string]$msg.type)) { $limit = $limits[[string]$msg.type] }
+  if ($env:HY_UPDATE_LIMIT) { $limit = [int]$env:HY_UPDATE_LIMIT }     # 只给自动测试用
+  $sync = [hashtable]::Synchronized(@{ step = "" })
+  $said = ""
+  $ps = [PowerShell]::Create()
+  $null = $ps.AddCommand((Join-Path $PSScriptRoot "update.ps1")).AddParameter("Action", ([string]$msg.type).Substring(7)).AddParameter("Running", [string]$msg.running).AddParameter("Version", [string]$msg.version).AddParameter("ZipB64", [string]$msg.zip).AddParameter("Force", [bool]$msg.force).AddParameter("Sync", $sync)
+  $clock = [Diagnostics.Stopwatch]::StartNew()
+  $work = $ps.BeginInvoke()
+  while (-not $work.AsyncWaitHandle.WaitOne(200)) {
+    if ($sync["step"] -ne $said) { $said = [string]$sync["step"]; Send-Msg @{ type = "progress"; text = $said } }
+    if ($clock.Elapsed.TotalSeconds -ge $limit) {
+      $at = $said
+      if (-not $at) { $at = "开始" }
+      Send-Msg @{ type = "done"; ok = $false; status = "slow"; text = "更新停在「$at」，$limit 秒没有做完，已经停下。插件照常用，10 分钟后自己再试。" }
+      Start-Sleep -Milliseconds 300
+      [Diagnostics.Process]::GetCurrentProcess().Kill()
+    }
+  }
+  try {
+    $r = @($ps.EndInvoke($work)) | Select-Object -Last 1
+    if (-not $r) { throw "没有结果" }
     Send-Msg @{ type = "done"; ok = $true; status = [string]$r.status; version = [string]$r.version; probe = [string]$r.probe; text = [string]$r.text }
   } catch {
-    Send-Msg @{ type = "done"; ok = $false; status = "error"; text = "自动更新出错：" + $_.Exception.Message }
+    $e = $_.Exception
+    while ($e.InnerException) { $e = $e.InnerException }
+    Send-Msg @{ type = "done"; ok = $false; status = "error"; text = "自动更新出错：" + $e.Message }
   }
   exit
 }
