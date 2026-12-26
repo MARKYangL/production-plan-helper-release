@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "生产计划组别统计",
-  "version": "2.18.1",
-  "description": "读取生产计划并按订单数统计，可批量继续打印并下载勾选的生产稿件。",
+  "version": "2.18.2",
+  "description": "读取生产计划并按件数统计，可批量继续打印并下载勾选的生产稿件。",
   "permissions": [
     "activeTab",
     "scripting",

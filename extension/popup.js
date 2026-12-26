@@ -86,7 +86,7 @@ function refreshUnprinted() {
   // 按组名分类：一组、二组……按数字顺序排在前面，其他组按网页顺序排在后面。
   const buckets = new Map();
   for (const file of todo) {
-    const key = groupOf.get(file.id) || "未读到订单数的计划";
+    const key = groupOf.get(file.id) || "未读到件数的计划";
     if (!buckets.has(key)) buckets.set(key, []);
     buckets.get(key).push(file);
   }
@@ -102,7 +102,7 @@ function refreshUnprinted() {
     head.type = "button"; head.className = "todo-group";
     head.textContent = `${open ? "▾" : "▸"} ${key}`;
     const count = document.createElement("span"); count.className = "todo-count";
-    count.textContent = `${files.length}个 · ${files.reduce((sum, f) => sum + (Number.isFinite(f.qty) ? f.qty : 0), 0)}单`;
+    count.textContent = `${files.length}个 · ${files.reduce((sum, f) => sum + (Number.isFinite(f.qty) ? f.qty : 0), 0)}件`;
     head.append(count);
     head.addEventListener("click", () => {
       if (open) { openTodoGroups.delete(key); closedTodoGroups.add(key); }
@@ -115,7 +115,7 @@ function refreshUnprinted() {
     for (const file of files) {
       const item = document.createElement("button");
       item.type = "button"; item.className = "todo-item";
-      item.textContent = `${shortTitle(file.title)}${Number.isFinite(file.qty) ? `（${file.qty}单）` : ""}`;
+      item.textContent = `${shortTitle(file.title)}${Number.isFinite(file.qty) ? `（${file.qty}件）` : ""}`;
       item.title = `${file.title}\n点击在网页上定位这个计划`;
       item.addEventListener("click", async () => {
         try {
@@ -199,6 +199,28 @@ function updateTotal() {
   }
 }
 
+// 把插件读到的件数和网页顶部的“总件数”核对，结果一直显示在件数栏下面。
+// 对不上只提醒，不改数字：差的可能就是漏掉的计划。
+function showPageCheck(result) {
+  const box = $("pageCheck"), num = n => n.toLocaleString("zh-CN");
+  const names = (list, text) => list.slice(0, 5).map(text).join("、") + (list.length > 5 ? " 等" : "");
+  const code = f => f.code || shortTitle(f.title);
+  const files = result.groups.flatMap(g => g.files), sum = files.reduce((s, f) => s + f.qty, 0);
+  const total = Number.isFinite(result.pageTotal) ? result.pageTotal : null;
+  const off = total !== null && total !== sum;
+  const parts = [];
+  if (off) parts.push(`网页总件数 ${num(total)} 件，插件读到 ${num(sum)} 件，差 ${num(Math.abs(total - sum))} 件。${total > sum ? "可能有计划没读到（比如在下一页），打印前先对一下。" : "网页可能刚更新过，点“重新统计”再看。"}`);
+  else if (total !== null) parts.push(`网页总件数 ${num(total)} 件，对上了。`);
+  if (result.missing.length) parts.push(`没读到、没算进去的计划：${names(result.missing, shortTitle)}。`);
+  const guessed = files.filter(f => f.pieces === null);
+  if (guessed.length) parts.push(`${guessed.length} 个计划没读到件数，先按订单数算：${names(guessed, code)}。`);
+  const differ = files.filter(f => Number.isFinite(f.pieces) && Number.isFinite(f.orders) && f.pieces !== f.orders);
+  if (differ.length) parts.push(`${differ.length} 个计划的件数和订单数不同：${names(differ, f => `${code(f)}（${f.pieces} 件、${f.orders} 单）`)}。`);
+  box.textContent = parts.join("");
+  box.className = off || result.missing.length || guessed.length ? "warning" : "hint";
+  box.hidden = !parts.length;
+}
+
 function render(result, savedRecord = {}) {
   lastResult = result;
   lastSplit = null; $("splitPanel").hidden = true;
@@ -270,6 +292,7 @@ function render(result, savedRecord = {}) {
   }
 
   updateTotal();
+  showPageCheck(result);
   const sum=result.groups.flatMap(g=>g.files).reduce((s,f)=>s+f.qty,0);
   const rounds=(savedRecord.rounds||[]).length;
   const savedTotal=(savedRecord.planIds||[]).length;
@@ -277,8 +300,8 @@ function render(result, savedRecord = {}) {
   const canContinue=pagePlanData.filter(plan=>plan.printState==="continue").length;
   const unknownPrint=pagePlanData.filter(plan=>plan.printState==="unknown").length;
   const printMsg=unknownPrint?`当前页识别到 ${canContinue} 个可继续打印计划，另有 ${unknownPrint} 个打印状态未识别。`:`当前页识别到 ${canContinue} 个可继续打印计划。`;
-  const msg=`已读取 ${result.planCount} 个计划，订单数合计 ${sum.toLocaleString("zh-CN")} 单。${historyMsg}${printMsg}`;
-  const missingMsg=(result.missing.length?`有 ${result.missing.length} 个计划未能读取订单数（不会计入件数）：${result.missing.slice(0,3).map(shortTitle).join("、")}${result.missing.length>3?" 等":""}。`:"")
+  const msg=`已读取 ${result.planCount} 个计划，共 ${sum.toLocaleString("zh-CN")} 件。${historyMsg}${printMsg}`;
+  const missingMsg=(result.missing.length?`有 ${result.missing.length} 个计划没读到件数（没算进去）：${result.missing.slice(0,3).map(shortTitle).join("、")}${result.missing.length>3?" 等":""}。`:"")
     +(dateKnown()?"":"没有识别到网页上的日期，本次不能保存轮次。");
   $("status").textContent=`${msg}${missingMsg}现在没有勾选，点“全选”或组名前的勾选框来勾。`;
   $("status").className=missingMsg?"warning":"";
@@ -328,7 +351,7 @@ async function readPlans(auto) {
     if (emptyPage) { const d=/^\d{4}-\d{2}-\d{2}$/.test(emptyPage.date)?emptyPage.date:"这个日期"; $("status").textContent=`网页上 ${d} 没有计划（列表是空的）。换个日期搜索；要等这天的新计划，用“盯新计划”。`; $("status").className=auto?"":"warning"; return; }
     if (!result && auto) { $("status").textContent="当前页面没有计划列表。打开“生产计划”并搜索日期后，点“统计当前日期”。"; return; }
     if (!result) throw new Error("当前页面里没有找到计划卡片。请确认显示的是“生产计划”页面，并已选择日期点“搜索”，计划列表出来后再统计。");
-    if (!result.groups.length) throw new Error(`找到了 ${result.planCount} 个计划，但一个订单数都没读出来（页面上订单数的位置可能和平时不一样）。请把计划卡片截图发给维护人员。`);
+    if (!result.groups.length) throw new Error(`找到了 ${result.planCount} 个计划，但一个件数都没读出来（页面上件数的位置可能和平时不一样）。请把计划卡片截图发给维护人员。`);
     planFrameId=frameResult.frameId;
     chrome.scripting.executeScript({target:{tabId:tab.id},files:["leave_guard.js"]}).catch(()=>{});
     const key=`savedPlanRounds:${result.date}`;
@@ -389,7 +412,7 @@ async function startPrint(selected, scope) {
   const planIds=selected.map(file=>file.id);
   const knownQty=selected.reduce((sum,file)=>sum+(Number.isFinite(file.qty)?file.qty:0),0);
   const unknownQty=selected.filter(file=>!Number.isFinite(file.qty)).length;
-  const qtyText=`共 ${knownQty.toLocaleString("zh-CN")} 单${unknownQty ? `，另有 ${unknownQty} 个计划单数未识别` : ""}`;
+  const qtyText=`共 ${knownQty.toLocaleString("zh-CN")} 件${unknownQty ? `，另有 ${unknownQty} 个计划件数未识别` : ""}`;
   const names=selected.slice(0,5).map(file=>shortTitle(file.title)).join("\n");
   const confirmed=window.confirm(`将对${scope} ${selected.length} 个计划（${qtyText}）逐个点击“继续打印”：\n${names}${selected.length>5?`\n……等 ${selected.length} 个`:""}\n\n确定继续吗？`);
   if (!confirmed) return;
@@ -496,7 +519,7 @@ $("printAndDownload").addEventListener("click", async () => {
       plan.download.length ? `2. 下载 ${plan.download.length} 个计划文件${plan.download.length < plan.picked.length ? `（另 ${plan.picked.length - plan.download.length} 个下载状态未识别，跳过）` : ""}` : "2. 下载按钮状态都没识别到，跳过下载",
       auto ? "3. 压缩包下完自动整理转PS" : "3. 自动整理转PS 已关，下完后请在“⋯”菜单里点“手动整理转PS”"
     ];
-    if (!window.confirm(`打印并下载：勾选的 ${plan.picked.length} 个计划，共 ${qty.toLocaleString("zh-CN")} 单\n${names}${plan.picked.length > 5 ? `\n……等 ${plan.picked.length} 个` : ""}\n\n会依次自动完成：\n${steps.join("\n")}\n\n确定开始吗？`)) return;
+    if (!window.confirm(`打印并下载：勾选的 ${plan.picked.length} 个计划，共 ${qty.toLocaleString("zh-CN")} 件\n${names}${plan.picked.length > 5 ? `\n……等 ${plan.picked.length} 个` : ""}\n\n会依次自动完成：\n${steps.join("\n")}\n\n确定开始吗？`)) return;
     button.textContent = "正在打印并下载…";
     $("status").textContent = plan.print.length ? `正在逐个点击“继续打印”（约 ${plan.print.length * 2} 秒），点完自动开始下载。期间请不要在这个窗口里点网页；弹窗关掉也会继续。` : "正在启动下载流程…";
     $("status").className = "";
@@ -572,7 +595,7 @@ $("all").addEventListener("click",()=>{
   updateTotal();
   const noQty=pickScope==="todo"?pagePlanData.filter(file=>file.printState==="continue" && !Number.isFinite(file.qty)).length:0;
   $("status").textContent=`已全选${pickScope==="all"?"":SCOPE_NAME[pickScope]}的计划：${ids.size} 个，共 ${$("total").textContent} 件。`
-    +(noQty?`${noQty} 个未打印计划没读到订单数，不在列表里。`:"")
+    +(noQty?`${noQty} 个未打印计划没读到件数，不在列表里。`:"")
     +(ids.size?"":"本页没有符合范围的计划。");
   $("status").className=noQty||!ids.size?"warning":"";
 });

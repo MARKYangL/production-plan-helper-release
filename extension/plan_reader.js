@@ -1,4 +1,4 @@
-// 读取生产计划页面：每个计划的标题、订单数、打印/下载按钮状态和所属组。
+// 读取生产计划页面：每个计划的标题、件数、订单数、打印/下载按钮状态和所属组。
 // 在网页里运行（chrome.scripting.executeScript），弹窗统计和后台“盯新计划”都用它。
 function collectPlanData() {
   const cards = [...document.querySelectorAll(".plan-item")];
@@ -15,6 +15,9 @@ function collectPlanData() {
     const printText = fromPrint?.innerText || fromPrint?.textContent || "";
     if (hasTotal(printText)) return printText;
     const right = card.querySelector(".card-right") || card;
+    // 真实页面上“订单数”只写在 title 里，看不到这几个字
+    const byTitle = [...right.querySelectorAll('[title="订单数"] .circle-progress-value')].map(el => el.textContent || "").find(hasTotal);
+    if (byTitle) return byTitle;
     const label = [...right.querySelectorAll("*")].find(el => el.children.length === 0 && /订单/.test(el.textContent || ""));
     for (let node = label; node && node !== card.parentElement; node = node.parentElement) {
       const value = node.querySelector(".circle-progress-value");
@@ -23,6 +26,16 @@ function collectPlanData() {
     }
     return "";
   };
+  // 件数：“生产”那一行右边 title="件数" 的“已完成/总数”，和网页顶部“总件数”是同一种数。
+  const readPieces = card => {
+    const row = [...card.querySelectorAll(".card-item")].find(el => /^生产/.test((el.querySelector("span")?.textContent || "").trim()));
+    const m = (row?.querySelector('[title="件数"]')?.textContent || "").match(/\/\s*([\d,]+)/);
+    return m ? Number(m[1].replaceAll(",", "")) : null;
+  };
+  // 网页顶部写的总件数，用来核对有没有漏读计划；按日期区间搜索时有好几条横幅，要加起来。没写就是 null。
+  const pageTotals = [...document.querySelectorAll(".datetitle")]
+    .map(el => (el.textContent || "").match(/总件数\s*[：:]\s*([\d,]+)/)?.[1]).filter(Boolean);
+  const pageTotal = pageTotals.length ? pageTotals.reduce((n, t) => n + Number(t.replaceAll(",", "")), 0) : null;
   const dateHeader = document.querySelector(".datetitle")?.innerText ?? "";
   const dateInput = document.querySelector('input[name*="date"], input[placeholder*="日期"]')?.value ?? "";
   const date = dateHeader.match(/\d{4}-\d{2}-\d{2}/)?.[0]
@@ -44,14 +57,16 @@ function collectPlanData() {
     const downloadControl = card.querySelector(".download-func");
     const downloadLabel = (downloadControl?.innerText || downloadControl?.textContent || "").replace(/\s+/g, "").trim();
     const downloadState = downloadLabel === "继续下载" ? "continue" : downloadLabel === "重新下载" ? "redownload" : "unknown";
-    // 统计订单数：读取“继续打印”按钮所在订单数圆环的计划总数。
-    // 生产栏“件数”可能是产品数，与订单数不同；图片总数也不能用于统计。
+    // qty 是件数，和网页“总件数”一致；orders 是订单数。两个数大多一样，偶尔会差几个。
+    // 件数读不到时先按订单数算（弹窗里会写明是哪个计划）。图片总数不能用于统计。
     const orderText = readOrderText(card);
     const qtyMatch = orderText.match(/\/\s*([\d,]+)/);
-    const qty = qtyMatch ? Number(qtyMatch[1].replaceAll(",", "")) : null;
+    const orders = qtyMatch ? Number(qtyMatch[1].replaceAll(",", "")) : null;
+    const pieces = readPieces(card);
+    const qty = pieces ?? orders;
     const code = title.match(/】([^，,]+)[，,]/)?.[1] ?? "";
     const planId = card.getAttribute("data-plan_id") || `${code}|${title}`;
-    const plan = { id: planId, code, title, qty, printState, downloadState, group: "" };
+    const plan = { id: planId, code, title, qty, orders, pieces, printState, downloadState, group: "" };
     plans.push(plan);
     // 计划编号后面的说明部分；全角“，”和半角“,”都认。
     const desc = title.replace(/^【[^】]*】/, "").split(/[，,]/).slice(1).join("，");
@@ -74,12 +89,12 @@ function collectPlanData() {
     if (qty === null) { missing.push(title); continue; }
 
     if (!groups.has(key)) groups.set(key, { key, files: [] });
-    groups.get(key).files.push({ id: planId, code, title, number: Number.isFinite(number) ? number : null, qty, printState });
+    groups.get(key).files.push({ id: planId, code, title, number: Number.isFinite(number) ? number : null, qty, orders, pieces, printState });
   }
   // 后台同时开着多个页面标签时，只有当前显示的那个框架是用户刚搜索的。
   let visible = true;
   try { const frame = window.frameElement; if (frame) visible = frame.getClientRects().length > 0 && getComputedStyle(frame).visibility !== "hidden"; } catch (_) {}
-  return { visible, date, dateHeaderHasDate: Boolean(dateHeader.match(/\d{4}-\d{2}-\d{2}/)), groups: [...groups.values()], plans, missing, planCount: cards.length };
+  return { visible, date, dateHeaderHasDate: Boolean(dateHeader.match(/\d{4}-\d{2}-\d{2}/)), groups: [...groups.values()], plans, missing, pageTotal, planCount: cards.length };
 }
 
 // 组名范围，例如“八组1-3”“九组19、29”
