@@ -93,7 +93,7 @@ function Get-FreePath([string]$path) {
   return $path
 }
 
-function Find-Photoshop {
+function Find-PhotoshopAll {
   $found = @()
   foreach ($root in @("HKLM:\SOFTWARE\Adobe\Photoshop", "HKLM:\SOFTWARE\WOW6432Node\Adobe\Photoshop")) {
     try {
@@ -106,8 +106,21 @@ function Find-Photoshop {
   foreach ($pf in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
     if ($pf) { $found += Get-ChildItem -Path (Join-Path $pf "Adobe\Adobe Photoshop*\Photoshop.exe") -ErrorAction SilentlyContinue }
   }
-  if (-not $found) { return $null }
-  return ($found | Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
+  return @($found | Sort-Object FullName -Unique | Sort-Object LastWriteTime -Descending | ForEach-Object { $_.FullName })
+}
+function Find-Photoshop { return (Find-PhotoshopAll | Select-Object -First 1) }
+
+# 这个 Photoshop 的自动化接口（COM）叫什么名字，start_zhuanps.ps1 依次试。
+# 每个版本有自己的名字：主版本号减 7 再乘 10（2024 是 25 → 180，2025 是 26 → 190）。
+# 不带版本号的名字指向最后装的那个；装了几个版本时不用它，免得叫错版本（动作面板是每个版本各一份）。
+function Get-PsProgIds([string]$exe) {
+  $ids = @()
+  try {
+    $major = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileMajorPart
+    if ($major -gt 7) { $ids += ("Photoshop.Application.{0}" -f (($major - 7) * 10)) }
+  } catch {}
+  if (@(Find-PhotoshopAll).Count -le 1) { $ids += "Photoshop.Application" }
+  return $ids
 }
 
 function Write-Utf8Bom([string]$path, [string]$text) {
@@ -165,7 +178,13 @@ if ($Check) {
     else { Say ("计划日期：{0} 读不到下载地址，会用北京时间（提前打印{1}）" -f $z.Name, (Get-ChinaDate)) }
   } else { Say ("计划日期：暂时没有压缩包可检查；读不到时会用北京时间（今天是提前打印{0}）" -f (Get-ChinaDate)) }
   $psExe = Find-Photoshop
-  if ($psExe) { Say ("Photoshop：找到了（{0}）" -f $psExe) } else { Say "Photoshop：没找到。转PS 那一步需要你在 Photoshop 里手动运行脚本" }
+  if ($psExe) {
+    Say ("Photoshop：找到了（{0}）" -f $psExe)
+    $direct = $false
+    foreach ($id in @(Get-PsProgIds $psExe)) { try { if ([Type]::GetTypeFromProgID($id)) { $direct = $true } } catch {} }
+    if ($direct) { Say "转PS 自动开始：可以，下载完直接开始，不用点确定" }
+    else { Say "转PS 自动开始：这台电脑上 Photoshop 没登记自动化接口，会改成打开脚本文件，Photoshop 可能会问一次要不要运行" }
+  } else { Say "Photoshop：没找到。转PS 那一步需要你在 Photoshop 里手动运行脚本" }
   Say ("转PS 动作：动作组「{0}」里的「{1}」（请确认 Photoshop 动作面板里有）" -f $ActionSet, $ActionName)
   return
 }
@@ -275,6 +294,8 @@ if (-not $tmp) { $tmp = [IO.Path]::GetTempPath() }
 $listPath = Join-Path $tmp "zhengli_zhuanps_list.txt"
 $markPath = Join-Path $tmp "zhengli_zhuanps_done.txt"
 $errPath = Join-Path $tmp "zhengli_zhuanps_errors.txt"
+$startPath = Join-Path $tmp "zhengli_zhuanps_start.txt"
+$howPath = Join-Path $tmp "zhengli_zhuanps_how.txt"
 
 $nowTicks = [DateTime]::UtcNow.Ticks
 $keep = New-Object System.Collections.Generic.List[object]
@@ -316,13 +337,18 @@ if ($todo.Count -eq 0) {
 app.bringToFront();
 (function () {
   var QUIET = $quietJs;
-  // 转完（或出错）时留一个记号，本地助手靠它知道 Photoshop 这边结束了
-  function mark(text) {
-    try { var m = new File("$($markPath -replace '\\', '/')"); m.encoding = "UTF-8"; if (m.open("w")) { m.write(text); m.close(); } } catch (e1) {}
+  function note(path, text) {
+    try { var m = new File(path); m.encoding = "UTF-8"; if (m.open("w")) { m.write(text); m.close(); } } catch (e1) {}
   }
+  // 一开始运行就留个记号：本地助手看到它就知道 Photoshop 已经开始了，不会再叫第二遍
+  note("$($startPath -replace '\\', '/')", "START");
+  // 转完（或出错）时留一个记号，本地助手靠它知道 Photoshop 这边结束了
+  function mark(text) { note("$($markPath -replace '\\', '/')", text); }
+  // 插件触发时出错不弹框：插件里会显示原因、右下角会通知；弹框没人点掉的话，后面几批都开始不了
+  function tell(text) { if (!QUIET) { alert(text); } }
   var list = new File("$($listPath -replace '\\', '/')");
   list.encoding = "UTF-8";
-  if (!list.open("r")) { mark("ERROR 找不到图片清单"); alert("找不到图片清单：" + list.fsName); return; }
+  if (!list.open("r")) { mark("ERROR 找不到图片清单"); tell("找不到图片清单：" + list.fsName); return; }
   var files = [];
   var missing = 0;
   var already = 0;
@@ -337,7 +363,7 @@ app.bringToFront();
     files.push(f);
   }
   list.close();
-  if (!files.length) { mark("OK 0"); if (!QUIET) { alert("没有需要转PS的新图片。"); } return; }
+  if (!files.length) { mark("OK 0"); tell("没有需要转PS的新图片。"); return; }
   var o = new BatchOptions();
   o.destination = BatchDestinationType.SAVEANDCLOSE;   // 目标：存储并关闭
   o.overrideOpen = true;                               // 覆盖动作中的“打开”命令
@@ -349,10 +375,10 @@ app.bringToFront();
   try {
     app.batch(files, "$ActionName", "$ActionSet", o);
     mark("OK " + files.length);
-    if (!QUIET) { alert("转PS 完成：" + files.length + " 张图片。" + (missing ? "\n有 " + missing + " 张图片找不到，没有转。" : "")); }
+    tell("转PS 完成：" + files.length + " 张图片。" + (missing ? "\n有 " + missing + " 张图片找不到，没有转。" : ""));
   } catch (e) {
     mark("ERROR " + e.message);
-    alert("转PS 出错：" + e.message + "\n请确认“动作”面板里有动作组“$ActionSet”和动作“$ActionName”。");
+    tell("转PS 出错：" + e.message + "\n请确认“动作”面板里有动作组“$ActionSet”和动作“$ActionName”。");
   }
 })();
 "@
@@ -367,12 +393,34 @@ app.bringToFront();
   } else {
     foreach ($e in $keep) { $e.Tries = [int]$e.Tries + 1 }
     Write-Pending $keep
-    foreach ($old in @($markPath, $errPath)) { try { if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force } } catch {} }
+    foreach ($old in @($markPath, $errPath, $startPath, $howPath)) { try { if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force } } catch {} }
     $tip = "（Photoshop 里完成后会弹出提示）"
     if ($Quiet) { $tip = "" }
     Say ("正在用 Photoshop 转PS：{0} 张新图片…{1}" -f $todo.Count, $tip)
-    # 工作目录设成 Photoshop 自己的目录：否则 Photoshop 会占着插件的 local_helper 文件夹，更新插件时删不掉
-    Start-Process -FilePath $ps -ArgumentList ('"{0}"' -f $jsxPath) -WorkingDirectory (Split-Path -Parent $ps)
+    # 叫 Photoshop 开始：由 start_zhuanps.ps1 在后台做，Photoshop 不会问要不要运行脚本（为什么、用不了时怎么办，见那个文件开头）
+    # 后台那个窗口跑不起来时，还是像以前那样打开脚本文件
+    function Open-JsxFile {
+      # 工作目录设成 Photoshop 自己的目录：否则 Photoshop 会占着插件的 local_helper 文件夹，更新插件时删不掉
+      Start-Process -FilePath $ps -ArgumentList ('"{0}"' -f $jsxPath) -WorkingDirectory (Split-Path -Parent $ps)
+    }
+    # 后台那个窗口什么都没做成就没了（比如被杀毒软件拦了）
+    function Test-StarterLost {
+      if (-not $starter -or -not $starter.HasExited) { return $false }
+      if ((Test-Path -LiteralPath $startPath) -or (Test-Path -LiteralPath $markPath)) { return $false }
+      return ((Read-How) -notmatch '^(FILE|DONE)')
+    }
+    function Read-How { try { if (Test-Path -LiteralPath $howPath) { return [IO.File]::ReadAllText($howPath, [Text.Encoding]::UTF8) } } catch {}; return "" }
+    $starter = $null
+    try {
+      $arg = @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ('"{0}"' -f (Join-Path $PSScriptRoot "start_zhuanps.ps1")))
+      $arg += @("-Jsx", ('"{0}"' -f $jsxPath), "-Photoshop", ('"{0}"' -f $ps), "-StartPath", ('"{0}"' -f $startPath), "-MarkPath", ('"{0}"' -f $markPath), "-HowPath", ('"{0}"' -f $howPath))
+      $ids = @(Get-PsProgIds $ps) -join ","
+      if ($ids) { $arg += @("-ProgIds", $ids) }
+      $how = @{ FilePath = (Get-Process -Id $PID).Path; ArgumentList = $arg; WorkingDirectory = $tmp; PassThru = $true }
+      if ($env:OS -eq "Windows_NT") { $how.WindowStyle = "Hidden" }
+      $starter = Start-Process @how
+    } catch { Open-JsxFile }
+    if (-not $Wait) { Start-Sleep -Seconds 3; if (Test-StarterLost) { Open-JsxFile } }
 
     if ($Wait) {
       # 等 Photoshop 转完：数一数图片旁边出来了多少个 PSD
@@ -382,8 +430,16 @@ app.bringToFront();
       $lastBeat = Get-Date
       $outcome = "idle"
       $markText = ""
+      $told = $false
       while ($true) {
         Start-Sleep -Milliseconds $PollMs
+        $state = ""
+        if (-not (Test-Path -LiteralPath $startPath)) { $state = Read-How }
+        if ($state -like "FILE*" -and -not $told) {
+          $told = $true
+          Say ("没能直接叫 Photoshop 开始，改成打开脚本文件；Photoshop 如果问要不要运行脚本，点「是」。（{0}）" -f $state.Substring(4).Trim())
+        }
+        if (Test-StarterLost) { $starter = $null; Open-JsxFile }
         $done = 0
         foreach ($p in $todo) { if (Test-Path -LiteralPath (Get-PsdPath $p)) { $done++ } }
         if ($done -ne $last) {
@@ -391,7 +447,8 @@ app.bringToFront();
           Step ("转PS 进度：{0}/{1} 张" -f $done, $total)
         } elseif (((Get-Date) - $lastBeat).TotalSeconds -ge 10) {
           $lastBeat = Get-Date
-          Step ("转PS 进度：{0}/{1} 张（Photoshop 还在转…）" -f $done, $total)
+          if ($state -eq "BUSY") { Step "Photoshop 正忙，或者开着一个提示框；等它空出来就自动开始转" }
+          else { Step ("转PS 进度：{0}/{1} 张（Photoshop 还在转…）" -f $done, $total) }
         }
         if (Test-Path -LiteralPath $markPath) {
           try { $markText = ([IO.File]::ReadAllText($markPath, [Text.Encoding]::UTF8)).Trim() } catch { $markText = "" }
