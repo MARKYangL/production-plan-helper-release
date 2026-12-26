@@ -106,6 +106,10 @@
     .top-tools button { white-space:nowrap; }
     .file-row { user-select:none; cursor:default; }
     #groups { max-height:none; overflow:visible; }
+    #helperNotice { display:flex; align-items:center; gap:10px; padding:10px 12px; margin-bottom:10px; font-size:13px; }
+    #helperNotice[hidden] { display:none; }
+    #helperText { flex:1; white-space:pre-line; }
+    #helperInstall { white-space:nowrap; flex-shrink:0; }
   </style>
   <link rel="stylesheet" href="theme.css">
 </head>
@@ -129,6 +133,7 @@
       </div>
     </div>
   </div>
+  <div id="helperNotice" role="status" hidden><span id="helperText"></span><button id="helperInstall" type="button" class="primary">安装助手</button></div>
   <div id="help" class="hint" hidden>
     <ol>
       <li>在官网选好日期并搜索，打开扩展会自动统计；页面变了点右上角“重新统计”。</li>
@@ -139,7 +144,7 @@
       <li>补图：下载勾选计划里所有“生产中”订单的生产稿件，存在“下载/补图/日期/计划名”。</li>
       <li>分配：选 2 人或 3 人，按件数均分，尽量整组；分好后可“只勾选人员X的”再打印或下载。</li>
       <li>保存本轮后，之后统计会默认不勾这些计划；点错了在“⋯ → 轮次记录”里撤销。</li>
-      <li>整理转PS：插件点“下载”后，点过下载的压缩包都下完会自动整理转PS（可在“⋯”菜单关掉）：按组解压到“下载\提前打印+日期”，再用 Photoshop 转PS。转的时候这里显示进度，转完右下角通知；这时又有压缩包下完会排队再整理一次。也可以在“⋯”菜单里点“手动整理转PS”。第一次用前，打开插件文件夹里的 local_helper，双击“安装本地助手.bat”。</li>
+      <li>整理转PS：插件点“下载”后，点过下载的压缩包都下完会自动整理转PS（可在“⋯”菜单关掉）：按组解压到“下载\提前打印+日期”，再用 Photoshop 转PS。转的时候这里显示进度，转完右下角通知；这时又有压缩包下完会排队再整理一次。也可以在“⋯”菜单里点“手动整理转PS”。要用本地助手，没装时插件上面会出现「安装助手」。</li>
       <li>展开组后，<b>双击某个计划</b>会跳到网页上的这个计划（闪红框）；重新打开插件时，刚才的勾选还在。</li>
       <li>关网页提醒：关掉后台里的“生产计划”标签时，如果还有计划没点“继续打印”（或正在盯新计划），会列出来让你确认；直接关浏览器标签页或刷新时，浏览器会问“离开此网站？”，同时右下角弹通知列出没点的计划。可在“⋯”菜单关掉。</li>
       <li>下载时如果网站提示「稿件未生成」（计划还在制作），插件会关掉提示（不会点继续），每分钟自动再试，好了马上打包下载，最多等 90 分钟；不想等了点提示旁边的「停止等待」。等的时候别关计划页面。</li>

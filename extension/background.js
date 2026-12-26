@@ -1029,7 +1029,7 @@ async function downloadOrderManuscript(message, sender) {
 }
 
 // ---------- 整理转PS（通过本地助手） ----------
-// 本地助手在插件文件夹的 local_helper 里，第一次用前双击“安装本地助手.bat”。
+// 本地助手在插件文件夹的 local_helper 里，由“安装打印计划插件.bat”登记；没装时插件窗口里有“安装助手”（updater.js）。
 const HELPER = "com.haoyipod.zhuanps";
 let zhuanpsPort = null;
 let zhuanpsAgain = null;    // 正在整理时又有新的压缩包下完了：记下来，这一次结束后马上再整理一次
@@ -1105,9 +1105,10 @@ function runZhuanPS(downloads, check = false) {
     const err = chrome.runtime.lastError?.message || "";
     if (finished) return;
     next(false);
-    const notInstalled = /not found|not registered|Specified native messaging host|Access to the specified native messaging host is forbidden/i.test(err);
+    const notInstalled = NO_HELPER.test(err);
+    if (notInstalled) noteHelper(true);
     setPlanDownloadState(notInstalled
-      ? "还没安装本地助手：打开插件所在的文件夹 → local_helper → 双击“安装本地助手.bat”，装好后在“⋯”菜单里点“手动整理转PS”。"
+      ? "还没安装本地助手：打开插件，点上面的「安装助手」，照着双击一次，装好后在“⋯”菜单里点“手动整理转PS”。"
       : `本地助手中途断开${err ? `（${err}）` : ""}。已经解压好的文件不受影响，可以在“⋯”菜单里点“手动整理转PS”继续。`, { running: false, error: true });
   });
   // quiet：Photoshop 转完不弹“完成”提示框（不点掉会卡住下一批）；wait：等 Photoshop 转完再算结束，并报进度
@@ -1153,6 +1154,8 @@ async function showLeaveNotice(plans) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === "pingHelper") { pingHelper().then(sendResponse); return true; }
+  if (message?.type === "saveInstaller") { saveInstaller().then(sendResponse).catch(e => sendResponse({ ok: false, message: `安装文件没存下来（${e.message}）。请打开插件所在的文件夹，双击里面的「${INSTALLER}」，是一样的。` })); return true; }
   if (message?.type === "checkUpdate") { checkForUpdate({ manual: true }).then(sendResponse); return true; }
   // 正在换新版的一两秒里，不开始新的打印、下载、整理
   if (updateSwapping && UPDATE_BLOCKS.includes(message?.type)) { sendResponse({ ok: false, message: "插件正在换新版，几秒后再点一次。" }); return false; }

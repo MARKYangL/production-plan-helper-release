@@ -7,6 +7,9 @@ const UPDATE_QUIET_MS = 30000;            // 刚做完事的 30 秒内不换
 const UPDATE_BLOCKS = ["downloadOrderManuscript", "runZhuanPS", "reprintDownload", "startReprint", "startGroupWatch", "startPlanDownload", "startPrintThenDownload", "startContinuePrint"];
 // 这几种要人处理一下，第一次出现时右下角说一声；没网之类的不打扰
 const UPDATE_TELL = ["denied", "folder", "readonly", "bad"];
+const INSTALLER = "安装打印计划插件.bat";    // 装插件和本地助手的安装文件（local_helper/install.ps1）
+const NO_HELPER = /not found|not registered|forbidden/i;     // 浏览器说「没有这个本地助手」
+const NO_HELPER_TEXT = "本地助手还没装：打开插件，点上面的「安装助手」，照着双击一次就好。";
 let updateWorking = false;                // 正在检查或更新
 let updateSwapping = false;               // 正在换文件（一两秒）
 
@@ -17,6 +20,46 @@ function updateNotice(title, message) {
   return Promise.resolve(chrome.notifications.create("autoUpdate" + Date.now(), { type: "basic", iconUrl: "icon128.png", title, message, priority: 1 })).catch(() => {});
 }
 
+// 记下本地助手装了没有；没装时插件窗口上面会出「安装助手」（popup.js）
+const noteHelper = missing => chrome.storage.local.set({ helperMissing: missing }).catch(() => {});
+
+// 本地助手装了没有：叫一声，有回答就是装了
+function pingHelper() {
+  return new Promise(resolve => {
+    let port, timer;
+    const finish = missing => { clearTimeout(timer); try { port?.disconnect(); } catch (_) {} if (missing !== undefined) noteHelper(missing); resolve({ ok: missing === false }); };
+    try { port = chrome.runtime.connectNative(HELPER); } catch (_) { return finish(true); }
+    timer = setTimeout(() => finish(), 30000);
+    port.onMessage.addListener(() => finish(false));
+    // 装了但中途断开的，不算没装
+    port.onDisconnect.addListener(() => finish(NO_HELPER.test(chrome.runtime.lastError?.message || "") ? true : undefined));
+    port.postMessage({ type: "ping" });
+  });
+}
+
+// 「安装助手」按钮：把安装文件存到下载文件夹，再打开文件夹选中它。浏览器不让插件自己运行程序，要人双击。
+// 安装文件里写上这个插件的 ID，它才知道该装到正在用的这一份
+async function saveInstaller() {
+  const text = await (await fetch(chrome.runtime.getURL(INSTALLER))).text();
+  const mine = text.replace('set "HY_EXT_ID="', `set "HY_EXT_ID=${chrome.runtime.id}"`);
+  const data = btoa(Array.from(new TextEncoder().encode(mine), b => String.fromCharCode(b)).join(""));
+  const id = await chrome.downloads.download({ url: `data:application/octet-stream;base64,${data}`, filename: INSTALLER, conflictAction: "overwrite", saveAs: false });
+  // 浏览器可能先问要不要保留，等人点
+  for (let i = 0; i < 600; i++) {
+    const [d] = await chrome.downloads.search({ id });
+    if (!d || d.state === "interrupted") return { ok: false, message: `安装文件没存下来。请打开插件所在的文件夹，双击里面的「${INSTALLER}」，是一样的。` };
+    if (d.state === "complete") {
+      // 文件夹一打开，插件窗口就会关掉，所以下一步怎么做在右下角也说一遍
+      await chrome.storage.local.set({ installerSavedAt: Date.now() });
+      chrome.downloads.show(id);
+      await updateNotice("安装文件下载好了", `双击文件夹里选中的「${INSTALLER}」，Windows 问的话点「运行」。`);
+      return { ok: true };
+    }
+    await new Promise(r => setTimeout(r, 500));
+  }
+  return { ok: false, message: "浏览器还在等你确认要不要保留安装文件。" };
+}
+
 // 问本地助手一件事，等它答完
 function askUpdater(message, timeoutMs) {
   return new Promise(resolve => {
@@ -25,11 +68,13 @@ function askUpdater(message, timeoutMs) {
     try { port = chrome.runtime.connectNative(HELPER); }
     catch (e) { return finish({ ok: false, status: "nohelper", text: `本地助手启动失败：${e.message}` }); }
     timer = setTimeout(() => finish({ ok: false, status: "offline", text: "检查更新太久没有结果，过一会儿再试。" }), timeoutMs);
-    port.onMessage.addListener(m => { if (m?.type === "done") finish(m); });
+    port.onMessage.addListener(m => { if (m?.type === "done") { noteHelper(false); finish(m); } });
     port.onDisconnect.addListener(() => {
       const err = chrome.runtime.lastError?.message || "";
-      finish(/not found|not registered|forbidden/i.test(err)
-        ? { ok: false, status: "nohelper", text: "自动更新要用本地助手：打开插件文件夹 → local_helper → 双击「安装本地助手.bat」（只装一次）。" }
+      const missing = !done && NO_HELPER.test(err);
+      if (missing) noteHelper(true);
+      finish(missing
+        ? { ok: false, status: "nohelper", text: NO_HELPER_TEXT }
         : { ok: false, status: "error", text: `本地助手没有回应${err ? `（${err}）` : ""}。` });
     });
     port.postMessage(message);
@@ -75,7 +120,7 @@ async function checkForUpdate({ manual = false } = {}) {
     const running = runningVersion();
     let r = await askUpdater({ type: "update-check", running, force: manual }, 180000);
     if (r.status !== "ready" && r.status !== "reload") return await reportUpdate(r.status || "error", r.text || "检查更新没有结果。", { version: r.version || "" });
-    if (!await sameFolder(r.probe)) return await reportUpdate("folder", "插件文件夹换过位置，自动更新找不到它。请打开现在这个插件文件夹 → local_helper → 双击「安装本地助手.bat」。");
+    if (!await sameFolder(r.probe)) return await reportUpdate("folder", "插件文件夹换过位置，自动更新找不到它。打开插件，点上面的「安装助手」，照着双击一次就好。");
     const busy = await updateBusyReason(manual);
     if (busy) {
       chrome.alarms.create("autoUpdateSwap", { periodInMinutes: 1 });
@@ -119,7 +164,7 @@ chrome.alarms.onAlarm.addListener(async alarm => {
   if (alarm.name === "autoUpdateSwap" && !updateWorking && !await updateBusyReason(false)) checkForUpdate();
 });
 chrome.runtime.onStartup.addListener(() => scheduleUpdate(true));
-chrome.runtime.onInstalled.addListener(() => scheduleUpdate(true));
+chrome.runtime.onInstalled.addListener(() => { scheduleUpdate(true); pingHelper(); });
 scheduleUpdate(false);
 // background.js 剩下的部分执行完再报到
 setTimeout(finishUpdate, 0);

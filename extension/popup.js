@@ -1041,6 +1041,37 @@ $("checkUpdate").addEventListener("click", async () => {
   showUpdateBtn();
 });
 
+// 本地助手没装（或者插件文件夹换过位置）：上面出提示和「安装助手」按钮。按钮把安装文件存好并打开文件夹，双击要人来点
+let helperTimer = 0;
+async function showHelperNotice() {
+  const { helperMissing, autoUpdate: u, installerSavedAt } = await chrome.storage.local.get(["helperMissing", "autoUpdate", "installerSavedAt"]);
+  const helperSaved = Date.now() - (installerSavedAt || 0) < 30 * 60000;     // 半小时内下载过安装文件
+  const moved = !helperMissing && u?.status === "folder";
+  $("helperNotice").hidden = !helperMissing && !moved;
+  // 刚才还没装、现在装好了：说一声，顺便看有没有新版
+  if (!helperMissing && helperTimer) {
+    clearInterval(helperTimer); helperTimer = 0;
+    $("status").textContent = "本地助手装好了，自动更新和整理转PS 都能用了。"; $("status").className = "";
+    chrome.runtime.sendMessage({ type: "checkUpdate" }).then(showUpdateBtn);
+  }
+  if ($("helperNotice").hidden) return;
+  if (!helperSaved) $("helperText").textContent = moved ? "插件文件夹换过位置，自动更新找不到它，要重装一次本地助手。" : "本地助手还没装，自动更新和整理转PS 用不了。";
+  else $("helperText").textContent = "双击下载文件夹里的「安装打印计划插件.bat」，Windows 问的话点「运行」。\n" + (moved ? "装好后点「⋯」→「检查更新」。" : "装好后这条提示会自己消失。");
+  $("helperInstall").textContent = helperSaved ? "再下载一次" : "安装助手";
+  // 装好了没有，隔几秒问一次（后台把结果记在 helperMissing，变了会再走到上面）
+  const ask = () => chrome.runtime.sendMessage({ type: "pingHelper" }).catch(() => {});
+  if (!moved && !helperTimer) { helperTimer = setInterval(ask, 4000); ask(); }
+}
+showHelperNotice();
+chrome.storage.onChanged.addListener((c, area) => { if (area === "local" && (c.helperMissing || c.autoUpdate)) showHelperNotice(); });
+$("helperInstall").addEventListener("click", async () => {
+  $("helperInstall").disabled = true;
+  $("helperText").textContent = "正在下载安装文件…浏览器问要不要保留的话，点「保留」。";
+  const r = await chrome.runtime.sendMessage({ type: "saveInstaller" }).catch(e => ({ ok: false, message: e.message }));
+  $("helperInstall").disabled = false;
+  if (r?.ok) showHelperNotice(); else $("helperText").textContent = r?.message || "安装文件没存下来，再点一次。";
+});
+
 $("zhuanps").addEventListener("click", async () => {
   const r = await chrome.runtime.sendMessage({ type: "runZhuanPS" });
   if (!r?.ok) { $("status").textContent = r?.message || "整理转PS 没有启动。"; $("status").className = "warning"; }

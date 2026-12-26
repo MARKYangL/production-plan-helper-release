@@ -4,10 +4,13 @@
 #   apply    把准备好的新版换进插件文件夹（先备份旧版；中途出错马上退回）
 #   confirm  新版在浏览器里跑起来了，来报个到
 #   watch    换好以后在后台等新版报到；等不到就退回旧版
+# 安装时由 install.ps1 调用：
+#   install  把这个脚本所在的这一份插件放进 -Target 文件夹（那里已经有插件就更新它）
 param(
   [string]$Action = "check",
   [string]$Running = "",          # 浏览器里现在跑的插件版本
   [string]$Version = "",          # apply / watch：要换上的版本
+  [string]$Target = "",           # install：装到哪个文件夹
   [switch]$Force                  # 手动点「检查更新」：以前换坏过的版本也再试一次
 )
 $ErrorActionPreference = "Stop"
@@ -23,6 +26,7 @@ $WaitSeconds = 180
 if ($env:HY_UPDATE_WAIT) { $WaitSeconds = [int]$env:HY_UPDATE_WAIT }     # 只给自动测试用
 
 $Ext = Split-Path $PSScriptRoot -Parent
+if ($Action -eq "install") { $Ext = $Target }
 $OnWindows = ($env:OS -eq "Windows_NT")
 $Home1 = $env:LOCALAPPDATA
 if (-not $Home1) { $Home1 = [IO.Path]::GetTempPath() }
@@ -171,10 +175,17 @@ function Save-Staged([string]$ver) {
       if ((Get-Item -LiteralPath $dest -Force).Length -ne $entry.Length) { throw "文件没解压完整：$rel" }
     }
   } finally { $archive.Dispose() }
-  # 检查：是这个插件、是这个版本、该有的文件都在、本地助手的脚本在这台电脑上读得懂
   $mf = Read-Manifest $new
   if ([string]$mf.version -ne $ver) { throw "压缩包里的版本是 $($mf.version)，不是 $ver" }
   if ([string]$mf.name -ne [string](Read-Manifest $Ext).name) { throw "压缩包里不是这个插件" }
+  Assert-Package $new
+  Remove-Item -LiteralPath $zip -Force
+  [IO.File]::WriteAllText((Join-Path $root "ok.txt"), $ver)
+}
+
+# 检查一份插件：该有的文件都在、本地助手的脚本在这台电脑上读得懂
+function Assert-Package([string]$new) {
+  $mf = Read-Manifest $new
   $need = @([string]$mf.background.service_worker, [string]$mf.action.default_popup, "popup.js", "updater.js", "local_helper/host.bat", "local_helper/host.ps1", "local_helper/update.ps1")
   foreach ($n in $need) {
     $p = $new
@@ -186,8 +197,6 @@ function Save-Staged([string]$ver) {
     $null = [System.Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$tokens, [ref]$errors)
     if ($errors -and $errors.Count) { throw "新版的 $($f.Name) 有错误" }
   }
-  Remove-Item -LiteralPath $zip -Force
-  [IO.File]::WriteAllText((Join-Path $root "ok.txt"), $ver)
 }
 
 # 在插件文件夹里放一个随机记号，插件读得到同样的记号，才说明「本地助手管的文件夹」就是「浏览器正在用的文件夹」
@@ -244,6 +253,32 @@ function Invoke-Apply {
   $s.phase = "waiting"; Write-State $s
   Start-Watch
   return @{ status = "applied"; version = $Version; text = "已换成 $Version。" }
+}
+
+# 安装：把这一份插件放进 $Ext。那里没有插件就是新装；有旧版就更新（出错退回旧版）；一样或更新就不动
+function Invoke-Install {
+  $new = Split-Path $PSScriptRoot -Parent
+  Assert-Package $new
+  $ver = [string](Read-Manifest $new).version
+  $s = Read-State
+  $local = ""
+  try { $local = [string](Read-Manifest $Ext).version } catch {}
+  if ($local -and $s.phase -eq "applying") { Restore-Backup $s; $s.phase = ""; Write-State $s }     # 上次换到一半断电了：先退回完整的旧版
+  if ($local -and (Compare-Ver $local $ver) -gt 0) { return @{ status = "latest"; version = $local } }
+  $files = @(Get-Files $new | Where-Object { $_ -notlike "*.updating" -and $_ -notlike "*update_probe.txt" })
+  $diff = @($files | Where-Object { -not (Test-SameFile (Join-Path $new $_) (Join-Path $Ext $_)) })
+  if (-not $diff.Count) { return @{ status = "latest"; version = $ver } }
+  New-Dir $Ext
+  if (-not $local) { Copy-Files $new $Ext $files; return @{ status = "installed"; version = $ver } }
+  $old = @($files | Where-Object { Test-Path -LiteralPath (Join-Path $Ext $_) })
+  Remove-Tree $BackupRoot; New-Dir $BackupRoot; Copy-Files $Ext $BackupRoot $old
+  $s.phase = "applying"; $s.from = $local; $s.to = $ver
+  $s.added = @($files | Where-Object { -not (Test-Path -LiteralPath (Join-Path $Ext $_)) })
+  Write-State $s
+  try { Copy-Files $new $Ext $files }
+  catch { $why = $_.Exception.Message; Restore-Backup $s; $s.phase = ""; Write-State $s; throw "$why（已经保持旧版 $local）" }
+  $s.phase = ""; Write-State $s
+  return @{ status = "updated"; version = $ver }
 }
 
 # 另开一个不占用浏览器的后台进程，等新版报到
@@ -305,4 +340,5 @@ switch ($Action) {
   "apply"   { return (Use-Lock { Invoke-Apply }) }
   "confirm" { return (Use-Lock { Invoke-Confirm }) }
   "watch"   { Invoke-Watch }
+  "install" { return (Use-Lock { Invoke-Install }) }
 }
