@@ -1246,15 +1246,26 @@ async function downloadReprint(message) {
 // ---------- 订单列表里直接下载一单的生产稿件 ----------
 // 订单列表“生产订单号”的候选里点“下载稿件”：读这一单的“下载生产稿件”窗口，只下文件名里带这个单号的图
 let orderDownloads = 0;            // 正在下的单（自动更新要等它下完）
-async function downloadOrderManuscript(message, sender) {
+// 选中一单时先把它的“下载生产稿件”窗口读好（只读，不下载），点“下载稿件”时就不用再等网站。只留一分钟。
+const orderReady = new Map();      // 标签页|单号|id → { at, job }
+function readOrderManuscript(message, sender) {
   const tab = sender.tab;
   if (!tab || !isCompanyUrl(tab.url)) throw new Error("只能在公司后台页面里用。");
   const no = String(message.no || "").trim().toUpperCase(), id = String(message.id || "");
   if (!/^[A-Z]{1,2}\d{12,20}$/.test(no) || !/^\d+$/.test(id)) throw new Error("单号不对，没有下载。");
   const entry = new URL(tab.url).pathname.match(/^(.*?\.php)/)?.[1] || "/hyadmin.php";
   const order = { no, id, href: `${entry}/orders/orders/manuscript/ids/${id}`, alt: `${entry}/orders/produceplans/manuscript/ids/${id}` };
-  const [m] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, func: collectManuscriptFiles, args: [[order]] });
-  const { files, empty, failed, mismatched } = m?.result || { files: [], empty: [], failed: [no], mismatched: [] };
+  const key = `${tab.id}|${no}|${id}`;
+  for (const [k, r] of orderReady) if (Date.now() - r.at > 60000) orderReady.delete(k);
+  const job = orderReady.get(key)?.job || chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [0] }, func: collectManuscriptFiles, args: [[order]] }).then(([m]) => m?.result);
+  orderReady.set(key, { at: orderReady.get(key)?.at || Date.now(), job });
+  // 没读到、还没有稿件的不留着：点的时候重新读
+  job.then(r => { if (!r?.files.length) orderReady.delete(key); }, () => orderReady.delete(key));
+  return { no, job };
+}
+async function downloadOrderManuscript(message, sender) {
+  const { no, job } = readOrderManuscript(message, sender);
+  const { files, empty, failed, mismatched } = await job || { files: [], empty: [], failed: [no], mismatched: [] };
   if (failed.length) return { ok: false, message: `${no}：稿件没读到（可能登录失效或网站没响应），没有下载。` };
   if (!files.length) return { ok: true, count: 0, message: mismatched.length ? `稿件的文件名里没有这个单号（${mismatched.length} 张），为了不补错图没有下载。` : "这一单还没有生产稿件。" };
   const day = new Date().toLocaleDateString("sv-SE");
@@ -1267,7 +1278,6 @@ async function downloadOrderManuscript(message, sender) {
       try { await chrome.downloads.download({ ...opts, filename: `butu/order_${safeAscii(day)}/${safeAscii(no)}_${k + 1}.png` }); names.push(`butu/order_${safeAscii(day)}/${safeAscii(no)}_${k + 1}.png`); }
       catch (_) {}
     }
-    await wait(50);
   }
   if (!names.length) return { ok: false, message: `${no}：${files.length} 张稿件都没下载下来。` };
   return { ok: true, count: names.length, names, folder, mismatched: mismatched.length };
@@ -1390,6 +1400,8 @@ const PAGE_SCRIPTS = [
   { id: "leaveGuard", matches: ["https://*.haoyipod.com/*"], js: ["leave_guard.js"], runAt: "document_idle", allFrames: false, persistAcrossSessions: true },
   // 在网页自己的环境里、页面一开始加载就运行：这样能记下页面“搜索”发的请求，照着去查
   { id: "orderNoHelper2", matches: ["https://*.haoyipod.com/*orders/orders*", "https://*.haoyipod.com/*manufacture/orders*", "https://*.haoyipod.com/*orders/produce*"], js: ["order_lookup.js", "order_no_helper.js"], runAt: "document_start", allFrames: true, world: "MAIN", persistAcrossSessions: true },
+  // 开着公司网页时，提前在后台把最近几天计划里的订单读好（只在用过“输尾号找单”的电脑上读）
+  { id: "orderWarm", matches: ["https://*.haoyipod.com/*"], js: ["order_lookup.js", "order_warm.js"], runAt: "document_idle", allFrames: false, persistAcrossSessions: true },
 ];
 const OLD_PAGE_SCRIPTS = ["orderNoHelper"]; // 2.10.0 注册的旧版，换掉
 async function registerLeaveGuard() {
@@ -1423,6 +1435,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (message?.type === "checkUpdate") { checkForUpdate({ manual: true }).then(sendResponse); return true; }
   // 正在换新版的一两秒里，不开始新的打印、下载、整理
   if (updateSwapping && UPDATE_BLOCKS.includes(message?.type)) { sendResponse({ ok: false, message: "插件正在换新版，几秒后再点一次。" }); return false; }
+  if (message?.type === "prepareOrderManuscript") { try { readOrderManuscript(message, sender); } catch (_) {} return false; }
   if (message?.type === "downloadOrderManuscript") {
     orderDownloads++;
     downloadOrderManuscript(message, sender).then(sendResponse).catch(e => sendResponse({ ok: false, message: e.message || "下载没有成功。" })).finally(() => { orderDownloads--; });

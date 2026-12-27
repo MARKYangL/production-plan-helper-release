@@ -32,6 +32,7 @@
   // 订单列表里点“下载稿件”：订单列表页面里的脚本够不着插件，由这里转交给插件后台
   window.addEventListener("message", e => {
     const d = e.data;
+    if (e.origin === location.origin && d?.__hyExt === "orderPrepare") { try { chrome.runtime.sendMessage({ type: "prepareOrderManuscript", no: d.no, id: d.id }).catch(() => {}); } catch (_) {} return; }
     if (e.origin !== location.origin || !d || d.__hyExt !== "orderDownload" || d.reqId === "hy-probe") return;
     const reply = r => { try { e.source.postMessage({ __hyExt: "orderDownloadResult", v: 2, reqId: d.reqId, ...r }, e.origin); } catch (_) {} };
     const stale = { ok: false, message: "插件刚更新过，请把这个页面刷新一次（F5）后再试。" };

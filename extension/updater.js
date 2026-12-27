@@ -297,6 +297,8 @@ async function takeOverPages() {
       const target = { tabId: tab.id };
       await within(UPDATE_LIMITS.page, chrome.scripting.executeScript({ target, injectImmediately: true, func: () => { window.__planLeaveTakeover = !window.__planLeaveGuard; } }), "接手网页");
       await within(UPDATE_LIMITS.page, chrome.scripting.executeScript({ target, injectImmediately: true, files: ["leave_guard.js"] }), "接手网页");
+      // 更新完不用等刷新网页，就在后台把最近几天的单先读好（用过找单的电脑才读）
+      await within(UPDATE_LIMITS.page, chrome.scripting.executeScript({ target, files: ["order_lookup.js", "order_warm.js"] }), "接手网页").catch(e => updateLog(`提前读单没放进去：${e.message}`));
       // 2.19.1 以前的提醒还会抢着回答「请刷新」：订单列表里把它的回话丢掉，只听新版的（v: 2）
       await within(UPDATE_LIMITS.page, chrome.scripting.executeScript({ target: { ...target, allFrames: true }, world: "MAIN", injectImmediately: true, func: () => {
         if (window.__hyOldReplies) return;
