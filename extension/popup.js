@@ -224,24 +224,17 @@ function showPageCheck(result) {
   const off = total !== null && total !== sum;
   const parts = [];
   if (off) parts.push(`网页总件数 ${num(total)} 件，插件读到 ${num(sum)} 件，差 ${num(Math.abs(total - sum))} 件。${total > sum ? "可能有计划没读到（比如在下一页），打印前先对一下。" : "网页可能刚更新过，点“重新统计”再看。"}`);
-  else if (total !== null) parts.push(`件数对上了：网页 ${num(total)} 件，插件也是 ${num(sum)} 件，按这个数打印就行。`);
   if (result.missing.length) parts.push(`没读到、没算进去的计划：${names(result.missing, shortTitle)}。`);
   const guessed = files.filter(f => f.pieces === null);
   if (guessed.length) parts.push(`${guessed.length} 个计划没读到件数，先按订单数算：${names(guessed, code)}。`);
   const both = files.filter(f => Number.isFinite(f.pieces) && Number.isFinite(f.orders)), counts = f => `${code(f)}（${f.pieces} 件、${f.orders} 单）`;
-  // 件数比订单数少：不该有，直接写出来
-  const fewer = both.filter(f => f.pieces < f.orders), more = both.filter(f => f.pieces > f.orders);
+  // 件数比订单数少：不该有，直接写出来。比订单数多很正常（有的订单不止 1 件），不用说
+  const fewer = both.filter(f => f.pieces < f.orders);
   if (fewer.length) parts.push(`${fewer.length} 个计划的件数比订单数还少，打印前看一下：${names(fewer, counts)}。`);
-  box.textContent = parts.join("");
-  // 件数比订单数多很正常（有的订单不止 1 件）：收起来，想看再点开
-  if (more.length) {
-    const d = document.createElement("details"), s = document.createElement("summary");
-    s.textContent = `${more.length} 个计划里有的订单不止 1 件，这是正常的`;
-    d.append(s, `${more.map(counts).join("、")}。以件数为准。`);
-    box.append(d);
-  }
-  box.className = off || result.missing.length || guessed.length || fewer.length ? "warning" : "hint";
-  box.hidden = !parts.length && !more.length;
+  // 没有问题就只写这一句
+  box.className = parts.length ? "warning" : "hint";
+  box.textContent = parts.join("") || "按件数统计";
+  box.hidden = false;
 }
 
 function render(result, savedRecord = {}) {
@@ -382,10 +375,21 @@ async function readPlans(auto) {
     const key=`savedPlanRounds:${result.date}`;
     const stored=await chrome.storage.local.get(key);
     render(result,stored[key]||{});
+    savePlanList(result);
     if (!$("roundsPanel").hidden) renderRounds();
   } catch(error) {
     $("status").textContent=error.message||"统计失败，请检查页面后重试。"; $("status").className="warning";
   } finally { $("read").disabled=false; }
+}
+
+// 顺手把读到的计划存成查漏清单（plan_list.js），给排版工具的「查漏单」用。存好了不出声；没存成要说，不然查漏会照着旧清单查。
+// 本地助手没装时，上面已经有「安装助手」的提示，不再说一遍。
+async function savePlanList(result) {
+  const { date, plans, pageTotal, dayTotals, filters } = result;
+  const r = await chrome.runtime.sendMessage({ type: "notePlanList", read: { date, plans, pageTotal, dayTotals, filters } }).catch(e => ({ ok: false, text: e.message }));
+  const bad = r && !r.ok && !r.nohelper;
+  $("planListNote").hidden = !bad;
+  $("planListNote").textContent = bad ? `查漏清单没存成（${r.text || "没有回应"}），排版工具的「查漏单」还是旧的。点“重新统计”再存一次。` : "";
 }
 
 // 从所有框架里选出用户正在看的计划页：优先可见的，其次计划最多的。

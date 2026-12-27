@@ -24,8 +24,8 @@ if (-not $ManifestDir) {
 $manifestPath = Join-Path $ManifestDir "$name.json"
 if (-not $NewFolder) { $NewFolder = Join-Path ([Environment]::GetFolderPath("UserProfile")) "打印计划插件" }
 $browsers = @(
-  @{ name = "Chrome"; exe = "chrome.exe"; data = "Google\Chrome\User Data"; url = "chrome://extensions"; dev = "开发者模式"; load = "加载已解压的扩展程序" },
-  @{ name = "Edge"; exe = "msedge.exe"; data = "Microsoft\Edge\User Data"; url = "edge://extensions"; dev = "开发人员模式"; load = "加载解压缩的扩展" }
+  @{ name = "Chrome"; exe = "chrome.exe"; prog = "ChromeHTML*"; data = "Google\Chrome\User Data"; url = "chrome://extensions"; dev = "开发者模式"; load = "加载已解压的扩展程序" },
+  @{ name = "Edge"; exe = "msedge.exe"; prog = "MSEdgeHTM*"; data = "Microsoft\Edge\User Data"; url = "edge://extensions"; dev = "开发人员模式"; load = "加载解压缩的扩展" }
 )
 if (-not $UserDataDirs.Count -and $env:LOCALAPPDATA) { $UserDataDirs = @($browsers | ForEach-Object { Join-Path $env:LOCALAPPDATA $_.data }) }
 
@@ -170,22 +170,43 @@ function Register-Helper([string]$folder, $loaded, $oldIds) {
 
 function Copy-Text([string]$text) { try { Set-Clipboard -Value $text; return "（已经复制好）" } catch { return "" } }
 
-# 带着在浏览器里加载插件；浏览器不允许别的程序替你点这几下。返回加载好的插件，没等到返回 $null
-function Wait-Loaded([string]$folder) {
+# 装到哪个浏览器：平时打开网页用的那个；看不出来就用装了的第一个
+function Get-Browser {
   $have = @($browsers | Where-Object { $e = $_.exe; @("HKCU:", "HKLM:") | Where-Object { Test-Path "$_\Software\Microsoft\Windows\CurrentVersion\App Paths\$e" } })
   if (-not $have.Count) { $have = $browsers }
-  $b = $have[0]
-  if ($have.Count -gt 1 -and (Read-Host "装到哪个浏览器？直接按回车是 $($have[0].name)，要用 $($have[1].name) 就输 2 再按回车").Trim() -eq "2") { $b = $have[1] }
+  $prog = ""
+  try { $prog = [string](Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice").ProgId } catch {}
+  $usual = @($have | Where-Object { $prog -like $_.prog })
+  if ($usual.Count) { return $usual[0] }
+  return $have[0]
+}
+# 等人把「扩展」页面打开：从浏览器窗口的标题看得出来，看到了自己往下走；看不出来的（别的语言）按回车
+function Wait-Page($b) {
+  if ([Console]::IsInputRedirected) { Read-Host "         打开后在这里按回车" | Out-Null; return }
+  for ($t = 0; $t -lt $WaitSeconds * 2; $t++) {
+    $p = [IO.Path]::GetFileNameWithoutExtension($b.exe)
+    if (@(Get-Process -Name $p -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -match '^(管理)?(扩展|擴充|Extensions)' }).Count) { return }
+    while ([Console]::KeyAvailable) { if ([Console]::ReadKey($true).Key -eq "Enter") { return } }
+    Start-Sleep -Milliseconds 500
+  }
+}
+# 带着在浏览器里加载插件；浏览器不允许别的程序替你点这几下。返回加载好的插件，没等到返回 $null
+function Wait-Loaded([string]$folder) {
+  $b = Get-Browser
   $copied = Copy-Text $b.url
   try { Start-Process -FilePath $b.exe -ArgumentList "--new-window", "about:blank" } catch { Write-Host "请自己打开 $($b.name)。" }
   Write-Host ""
-  Write-Host "第 1 步：在 $($b.name) 的地址栏里按 Ctrl+V 粘贴，再按回车$copied"
+  Write-Host "还要在 $($b.name) 里点几下（浏览器不让别的程序代点），只有这台电脑第一次装才要。"
+  Write-Host ""
+  Write-Host "第 1 步：在 $($b.name) 最上面的地址栏里按 Ctrl+V，再按回车$copied"
   Write-Host "         $($b.url)"
-  Read-Host "         打开「扩展」页面后，回到这里按回车" | Out-Null
+  Write-Host "         打开了「扩展」页面，这里会自己往下走；没动就在这里按回车"
+  Wait-Page $b
   $copied = Copy-Text $folder
   Write-Host ""
-  Write-Host "第 2 步：在「扩展」页面打开「$($b.dev)」，点「$($b.load)」"
-  Write-Host "         在弹出窗口最下面的「文件夹」框里按 Ctrl+V，点「选择文件夹」$copied"
+  Write-Host "第 2 步：在「扩展」页面打开「$($b.dev)」的开关，点「$($b.load)」"
+  Write-Host ""
+  Write-Host "第 3 步：在弹出的窗口里按 Ctrl+V，点「选择文件夹」$copied"
   Write-Host "         $folder"
   Write-Host ""
   Write-Host "正在等浏览器装好插件，装好后这里会自己往下走（可能要等十几秒）…"
@@ -225,7 +246,7 @@ if (-not $isLoaded -and -not $NoPause) {
     Write-Host ""
     Write-Host "全部装好了。打开公司后台的生产计划页面，点浏览器右上角的插件图标就能用。"
     Write-Host "  「$(@($browsers | ForEach-Object { $_.dev }) -join '/')」要一直开着；这个文件夹不要移动、不要删：$target"
-  } else { Write-Host "还没看到浏览器装好插件。照上面第 2 步做完就能用，本地助手已经登记好，不用再装。" }
+  } else { Write-Host "还没看到浏览器装好插件。照上面第 2、3 步做完就能用，本地助手已经登记好，不用再装。" }
 }
 elseif ($status -eq "updated") {
   Write-Host "插件文件已经更新到 $version。最后一步：浏览器的「扩展」页面，在「生产计划组别统计」上点一次「重新加载」，公司网页按 F5。"

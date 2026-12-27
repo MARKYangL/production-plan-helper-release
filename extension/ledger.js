@@ -28,6 +28,7 @@ function withLedger(fn) {
     const old = Date.now() - LEDGER_DAYS * 86400000;
     for (const k of Object.keys(all)) if (["done", "dropped"].includes(all[k].stage) && all[k].at < old) delete all[k];
     await chrome.storage.local.set({ [LEDGER_KEY]: all });
+    planListLedgerChanged();
     if (Object.values(all).some(e => LEDGER_ACTIVE.includes(e.stage))) armLedger();
     const bad = lostList(all);
     if (bad.some(e => badBefore.get(e.key) !== e.badAt)) lostNotice();

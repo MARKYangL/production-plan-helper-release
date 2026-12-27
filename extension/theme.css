@@ -33,6 +33,7 @@ button.danger{ background:var(--card); color:var(--red); border-color:var(--red-
 .menu{ top:38px; min-width:230px; border:1px solid var(--border); border-radius:var(--radius); padding:4px; background:var(--card); backdrop-filter:none; box-shadow:0 10px 15px -3px rgba(0,0,0,.08),0 4px 6px -4px rgba(0,0,0,.08); }
 .menu button{ border:0; box-shadow:none; border-radius:var(--r); color:var(--text); background:transparent; font-weight:400; padding:0 8px; height:32px; }
 .menu button:hover:not(:disabled){ background:var(--muted); color:var(--text); }
+.menu #layoutTool{ border-top:1px solid var(--border); border-radius:0; margin-top:4px; }
 .menu #helpBtn{ border-top:1px solid var(--border); border-radius:0 0 var(--r) var(--r); margin-top:4px; }
 .menu .toggle-item{ display:flex; justify-content:space-between; align-items:center; gap:12px; }
 .menu .sw{ flex:none; width:32px; height:18px; border-radius:9px; background:var(--muted2); position:relative; transition:background .15s; }

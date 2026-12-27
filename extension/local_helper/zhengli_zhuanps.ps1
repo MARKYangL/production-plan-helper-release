@@ -154,7 +154,7 @@ function Write-Utf8Bom([string]$path, [string]$text) {
 function Get-PsdPath([string]$path) { return [IO.Path]::ChangeExtension($path, ".psd") }
 
 # 「解压了但还没转成 PSD 的图片」清单：每行 = 试过几次 <Tab> 记下的时间 <Tab> 图片路径
-function Get-PendingPath {
+function Get-StateFile([string]$name) {
   $dir = $StateDir
   if (-not $dir) {
     $base = $env:LOCALAPPDATA
@@ -162,7 +162,18 @@ function Get-PendingPath {
     $dir = Join-Path $base "生产计划助手"
   }
   try { if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null } } catch {}
-  return (Join-Path $dir "zhuanps_pending.txt")
+  return (Join-Path $dir $name)
+}
+function Get-PendingPath { return (Get-StateFile "zhuanps_pending.txt") }
+# 日期是猜的（压缩包不是插件下的，只能看下载地址或北京时间，可能差一天）的计划文件夹：记下来，排版工具查漏时就不会当成准的
+function Write-GuessedFolders($guessed, $sure) {
+  $p = Get-StateFile "guessed_folders.txt"
+  try {
+    $old = @()
+    if (Test-Path -LiteralPath $p) { $old = @([IO.File]::ReadAllLines($p, [Text.Encoding]::UTF8)) }
+    $lines = @(@($old) + @($guessed) | Where-Object { $_ -and $sure -notcontains $_ } | Select-Object -Unique | Select-Object -Last 1000)
+    [IO.File]::WriteAllLines($p, [string[]]$lines, (New-Object System.Text.UTF8Encoding($false)))
+  } catch {}
 }
 function Read-Pending {
   $items = @()
@@ -245,6 +256,7 @@ $newFiles = New-Object System.Collections.Generic.List[string]
 $summary = @{}
 $problems = @()
 $folders = @{}
+$guessed = @(); $sure = @()
 $broken = @()
 foreach ($zip in $zips) {
   $plan = Get-PlanName $zip.BaseName
@@ -258,6 +270,7 @@ foreach ($zip in $zips) {
   # 每个压缩包解压到同名文件夹（和 WinRAR“解压到 压缩包名\”一样）：提前打印12.16\八组\甲-8，八组多件-123456【某某仓库】\
   $planFolder = Get-SafeName ($zip.BaseName -replace '\s*\(\d+\)$', '')
   $target = Join-Path $groupDir $planFolder
+  if ($dateFrom -eq "网页上的计划日期") { $sure += $target } else { $guessed += $target }
   $folders[$root] = $dateFrom
   $count = 0; $skipped = 0; $renamed = 0; $bad = @(); $opened = $false
   try {
@@ -323,6 +336,8 @@ foreach ($zip in $zips) {
     }
   }
 }
+
+Write-GuessedFolders $guessed $sure
 
 foreach ($x in $broken) {
   $good = @($results | Where-Object { $_.opened -and -not $_.bad -and (Split-Path -Leaf $_.folder) -eq $x.Base }).Count

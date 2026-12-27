@@ -1,5 +1,5 @@
-// 共用：displayRange（plan_reader.js）、Excel 生成（xlsx.js）；自动更新（updater.js）；每个计划走到哪一步、没下成的再试（ledger.js，文字在 lost.js）
-importScripts("plan_reader.js", "xlsx.js", "updater.js", "lost.js", "ledger.js");
+// 共用：displayRange（plan_reader.js）、Excel 生成（xlsx.js）；自动更新（updater.js）；另外两个工具（tools_bg.js）；每个计划走到哪一步、没下成的再试（ledger.js，文字在 lost.js）；给排版工具查漏用的当天清单（plan_list.js）
+importScripts("plan_reader.js", "xlsx.js", "updater.js", "lost.js", "ledger.js", "plan_list.js", "tools_bg.js");
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const DOWNLOAD_STATE_KEY = "planDownloadState";
 const LOG_PATH = "/orders/mutidownloadlog?ref=addtabs";
@@ -724,7 +724,7 @@ function refreshPlanList(date) {
       await new Promise(r => setTimeout(r, 400));
     }
     const r = collectPlanData();
-    return r ? { date: r.date, plans: r.plans, visible: r.visible } : { date: readDate(), plans: [], visible: true };
+    return r ? { ...r, groups: undefined } : { date: readDate(), plans: [], visible: true };
   })();
 }
 
@@ -789,6 +789,7 @@ async function groupWatchTick() {
       return;
     }
     const { frameId, result } = good[0];
+    notePlanList(result).catch(() => {});       // 查漏清单跟着更新，不等它
     const mine = result.plans.filter(p => w.groups.includes(p.group));
     const initial = w.initial || mine.map(p => p.id);
     const handed = new Set(w.handed || []);       // 交给过下载的；下没下成看台账（ledger.js），没下成的会再交
@@ -1359,6 +1360,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message?.type === "startGroupWatch") { startGroupWatch(message).then(sendResponse); return true; }
+  if (message?.type === "notePlanList") { notePlanList(message.read, { now: true }).then(sendResponse).catch(e => sendResponse({ ok: false, text: e.message || "" })); return true; }
   if (message?.type === "stopGroupWatch") { stopGroupWatch("你点了停止。").then(() => sendResponse({ ok: true })); return true; }
   if (message?.type === "stopPlanDownload") { planDownloadStop = true; sendResponse({ ok: planDownloadRunning }); return false; }
   if (message?.type === "startPlanDownload") { noteUnknown(message).then(() => launchPlanDownload(message)).then(sendResponse); return true; }

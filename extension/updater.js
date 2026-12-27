@@ -73,22 +73,27 @@ function pingHelper() {
 async function saveInstaller() {
   const text = await (await fetch(chrome.runtime.getURL(INSTALLER))).text();
   const mine = text.replace('set "HY_EXT_ID="', `set "HY_EXT_ID=${chrome.runtime.id}"`);
-  const data = btoa(Array.from(new TextEncoder().encode(mine), b => String.fromCharCode(b)).join(""));
-  const id = await chrome.downloads.download({ url: `data:application/octet-stream;base64,${data}`, filename: INSTALLER, conflictAction: "overwrite", saveAs: false });
+  const r = await saveBat(INSTALLER, mine, () => chrome.storage.local.set({ installerSavedAt: Date.now() }));
+  return r.ok ? r : { ok: false, message: r.waiting ? "浏览器还在等你确认要不要保留安装文件。" : `安装文件没存下来。请打开插件所在的文件夹，双击里面的「${INSTALLER}」，是一样的。` };
+}
+// 把一个安装文件存到下载文件夹，打开文件夹选中它
+async function saveBat(name, text, saved = async () => {}) {
+  const data = btoa(Array.from(new TextEncoder().encode(text), b => String.fromCharCode(b)).join(""));
+  const id = await chrome.downloads.download({ url: `data:application/octet-stream;base64,${data}`, filename: name, conflictAction: "overwrite", saveAs: false });
   // 浏览器可能先问要不要保留，等人点
   for (let i = 0; i < 600; i++) {
     const [d] = await chrome.downloads.search({ id });
-    if (!d || d.state === "interrupted") return { ok: false, message: `安装文件没存下来。请打开插件所在的文件夹，双击里面的「${INSTALLER}」，是一样的。` };
+    if (!d || d.state === "interrupted") return { ok: false };
     if (d.state === "complete") {
       // 文件夹一打开，插件窗口就会关掉，所以下一步怎么做在右下角也说一遍
-      await chrome.storage.local.set({ installerSavedAt: Date.now() });
+      await saved();
       chrome.downloads.show(id);
-      await updateNotice("安装文件下载好了", `双击文件夹里选中的「${INSTALLER}」，Windows 问的话点「运行」。`);
+      await updateNotice("安装文件下载好了", `双击文件夹里选中的「${name}」，Windows 问的话点「运行」。`);
       return { ok: true };
     }
     await new Promise(r => setTimeout(r, 500));
   }
-  return { ok: false, message: "浏览器还在等你确认要不要保留安装文件。" };
+  return { ok: false, waiting: true };
 }
 
 // 问本地助手一件事，等它答完。它做到哪一步会报上来

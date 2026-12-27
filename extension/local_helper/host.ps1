@@ -26,6 +26,14 @@ function Send-Msg($obj) {
 $msg = Read-Msg
 if (-not $msg) { exit }
 if ($msg.type -eq "ping") { Send-Msg @{ type = "pong"; version = "1" }; exit }
+# 装或打开蒙泰批量排版工具（tools.ps1）
+if ($msg.type -like "tool-*") {
+  try {
+    $r = @(& (Join-Path $PSScriptRoot "tools.ps1") -Action ([string]$msg.type).Substring(5)) | Select-Object -Last 1
+    Send-Msg @{ type = "done"; ok = $true; status = [string]$r.status; version = [string]$r.version; text = [string]$r.text }
+  } catch { Send-Msg @{ type = "done"; ok = $false; status = "error"; text = $_.Exception.Message } }
+  exit
+}
 # 自动更新的日志（和插件自己的那份一起导出）
 if ($msg.type -eq "update-log") {
   $t = ""
@@ -34,6 +42,30 @@ if ($msg.type -eq "update-log") {
     $t = (@([IO.File]::ReadAllLines($f, [Text.Encoding]::UTF8)) | Select-Object -Last 300) -join "`r`n"
   } catch { $t = "（没有日志：" + $_.Exception.Message + "）" }
   Send-Msg @{ type = "done"; ok = $true; status = "log"; text = $t; windows = [Environment]::OSVersion.VersionString; powershell = $PSVersionTable.PSVersion.ToString() }
+  exit
+}
+# 查漏清单：插件把读到的计划交过来，存成文件给排版工具看（plan_list.js 里写着是什么）。先写成临时文件再换上，不会留下半份
+if ($msg.type -eq "plan-list") {
+  try {
+    $name = [string]$msg.name; $json = [string]$msg.json
+    if ($name -notmatch '^\d{4}-\d{2}-\d{2}_[0-9a-z]{1,16}$' -or -not $json) { throw "清单的名字不对" }
+    $base = $env:LOCALAPPDATA
+    if (-not $base) { $base = [IO.Path]::GetTempPath() }
+    $dir = Join-Path (Join-Path $base "生产计划助手") "plans"
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    $file = Join-Path $dir ($name + ".json"); $part = Join-Path $dir ($name + "." + $PID + ".tmp")
+    [IO.File]::WriteAllText($part, $json, (New-Object System.Text.UTF8Encoding($false)))
+    for ($i = 0; ; $i++) {
+      # 排版工具正好在读：等一下再换
+      try { if (Test-Path -LiteralPath $file) { [IO.File]::Replace($part, $file, [NullString]::Value) } else { [IO.File]::Move($part, $file) }; break }
+      catch { if ($i -ge 10) { throw }; Start-Sleep -Milliseconds 200 }
+    }
+    # 半个月前的清单、断电留下的临时文件
+    foreach ($f in @(Get-ChildItem -LiteralPath $dir -File | Where-Object { $_.Name -match '^\d{4}-\d{2}-\d{2}_[0-9a-z]{1,16}(\.json|\.\d+\.tmp)$' })) {
+      if ($f.LastWriteTime -lt (Get-Date).AddDays(-15) -or ($f.Extension -eq ".tmp" -and $f.LastWriteTime -lt (Get-Date).AddHours(-1))) { try { [IO.File]::Delete($f.FullName) } catch {} }
+    }
+    Send-Msg @{ type = "done"; ok = $true; status = "saved" }
+  } catch { Send-Msg @{ type = "done"; ok = $false; status = "error"; text = $_.Exception.Message } }
   exit
 }
 # 自动更新：看有没有新版 / 换上新版 / 新版报到（都在 update.ps1 里）。

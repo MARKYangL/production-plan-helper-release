@@ -49,6 +49,18 @@ function collectPlanData() {
     for (let e = el; e && e !== card.parentElement; e = e.parentElement) { const s = getComputedStyle(e); if (s.display === "none" || s.visibility === "hidden") return false; }
     return true;
   };
+  // 按日期区间搜索时一页有好几天，每天一条横幅：每个计划算它上面最近那条横幅的日期（查漏清单要按天分开存）
+  const heads = [...document.querySelectorAll(".datetitle")].map(el => ({ el, day: (el.textContent || "").match(/\d{4}-\d{2}-\d{2}/)?.[0] || "", total: (el.textContent || "").match(/总件数\s*[：:]\s*([\d,]+)/)?.[1] }));
+  const dayTotals = {};
+  for (const h of heads) if (h.day) dayTotals[h.day] = h.total && dayTotals[h.day] !== null ? (dayTotals[h.day] || 0) + Number(h.total.replaceAll(",", "")) : null;
+  const dayOf = card => heads.filter(h => h.day && h.el.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1)?.day || date;
+  // 搜索框里除了日期还填着别的（比如只搜了一个组）：这一页就不是当天全部的计划
+  const filters = [...(document.querySelector("#common_search")?.closest("form")?.querySelectorAll("input,select") || [])].filter(el => {
+    if (/^(hidden|button|submit|reset|checkbox|radio)$/i.test(el.type) || /date|日期|time/i.test(`${el.name} ${el.id} ${el.placeholder || ""}`)) return false;
+    const value = String(el.value || "").trim();
+    if (!value || /^\d{4}-\d{2}-\d{2}/.test(value)) return false;
+    return el.tagName === "SELECT" ? ![...el.options].some(o => o.defaultSelected && o.value === el.value) && el.selectedIndex > 0 : value !== el.defaultValue;
+  }).map(el => (el.closest(".form-group,.layui-form-item,.layui-inline")?.querySelector("label")?.textContent || el.placeholder || el.name || "").replace(/[\s：:]+/g, "").slice(0, 20) || "其他条件");
   const groups = new Map();
   const missing = [];
   const plans = [];
@@ -74,7 +86,7 @@ function collectPlanData() {
     const qty = pieces ?? orders;
     const code = title.match(/】([^，,]+)[，,]/)?.[1] ?? "";
     const planId = card.getAttribute("data-plan_id") || `${code}|${title}`;
-    const plan = { id: planId, code, title, qty, orders, pieces, printState, downloadState, group: "" };
+    const plan = { id: planId, code, title, qty, orders, pieces, printState, downloadState, group: "", day: dayOf(card) };
     plans.push(plan);
     // 计划编号后面的说明部分；全角“，”和半角“,”都认。
     const desc = title.replace(/^【[^】]*】/, "").split(/[，,]/).slice(1).join("，");
@@ -102,7 +114,7 @@ function collectPlanData() {
   // 后台同时开着多个页面标签时，只有当前显示的那个框架是用户刚搜索的。
   let visible = true;
   try { const frame = window.frameElement; if (frame) visible = frame.getClientRects().length > 0 && getComputedStyle(frame).visibility !== "hidden"; } catch (_) {}
-  return { visible, date, dateHeaderHasDate: Boolean(dateHeader.match(/\d{4}-\d{2}-\d{2}/)), groups: [...groups.values()], plans, missing, pageTotal, planCount: cards.length };
+  return { visible, date, dateHeaderHasDate: Boolean(dateHeader.match(/\d{4}-\d{2}-\d{2}/)), groups: [...groups.values()], plans, missing, pageTotal, dayTotals, filters, planCount: cards.length };
 }
 
 // 组名范围，例如“八组1-3”“九组19、29”
