@@ -49,7 +49,7 @@ function clickContinueDownloads(planIds) {
     const code = title.match(/】([^，,]+)[，,]/)?.[1] ?? "";
     return card.getAttribute("data-plan_id") || `${code}|${title}`;
   };
-  const clicked = [], skipped = [], missing = [], notReadyList = [];
+  const clicked = [], skipped = [], missing = [], notReadyList = [];      // clicked 里的 at：几点点的
   const closeBox = async box => {
       // 关掉提示：有“取消”就点取消（绝不点“确定/继续”），只有一个按钮就点它，再不行直接移除
       const btns = [...box.querySelectorAll(".layui-layer-btn a, .modal-footer button, .bootbox button, .sweet-alert button")];
@@ -102,7 +102,7 @@ function clickContinueDownloads(planIds) {
         if (!notReady && countNotReady() > baseCount) notReady = "稿件未生成";
       }
       if (notReady) { notReadyList.push({ ...id, note: notReady.replace(/\s+/g, " ").slice(0, 60) }); continue; }
-      clicked.push(id);
+      clicked.push({ ...id, at: clickedAt });
     }
     return { clicked, skipped, missing, notReady: notReadyList };
   })();
@@ -125,8 +125,16 @@ async function preparePackLogTable() {
   const bodyText = document.body?.innerText || "";
   if (!table && /没有权限|无权限|权限不足|No permission/i.test(bodyText)) return { ready: true, denied: true };
   if (!table) return { ready: false };
+  // 网站的钟和这台电脑的钟差多少（毫秒）：电脑时间不准，也认得出哪个是刚打包的。问不到就是 null
+  const clock = Promise.race([new Promise(resolve => setTimeout(() => resolve(null), 4000)), (async () => {
+    try {
+      const sent = Date.now(), res = await fetch(location.href, { method: "HEAD", cache: "no-store", credentials: "include" });
+      const at = Date.parse(res.headers.get("date") || "");
+      return at ? at + 500 - (sent + Date.now()) / 2 : null;
+    } catch (_) { return null; }
+  })()]);
   // 权限低的账号页面可能没有高级搜索，直接读当前表格。
-  if (!search) return { ready: true };
+  if (!search) return { ready: true, offset: await clock };
   for (const [id, value] of [["download_type", "1"], ["origin_type", "2"], ["status", ""]]) {
     const select = document.getElementById(id);
     if (select) { select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); }
@@ -142,7 +150,7 @@ async function preparePackLogTable() {
     option?.click();
     await new Promise(resolve => setTimeout(resolve, 1000));
   }
-  return { ready: true };
+  return { ready: true, offset: await clock };
 }
 
 async function collectPackLogRows(refresh = false) {
@@ -180,9 +188,10 @@ async function collectPackLogRows(refresh = false) {
     if (cells.length < 3) continue;
     const link = row.querySelector('a[title="下载"]') || [...row.querySelectorAll("a[href*='/ids/']")].find(a => clean(a.innerText || a.textContent) === "下载");
     const href = link?.getAttribute("href") || "";
-    const id = href.match(/ids\/(\d+)/)?.[1] || "";
-    if (!id) continue;
+    // 还在打包的行可能没有「下载」：别的按钮上也有编号；都没有就先空着，但这一行不能当作不存在
+    const id = href.match(/ids\/(\d+)/)?.[1] || [...row.querySelectorAll("a[href*='/ids/']")].map(a => a.getAttribute("href")?.match(/ids\/(\d+)/)?.[1]).find(Boolean) || "";
     const cell = i => cells[i]?.innerText?.trim() || "";
+    if (!id && !cell(col.fileName)) continue;
     rows.push({
       id,
       createdAt: cell(col.createdAt),
@@ -195,15 +204,19 @@ async function collectPackLogRows(refresh = false) {
       href
     });
   }
-  return { ready: true, rows };
+  // empty：网站明确说没有记录（不是还在加载）
+  const loading = !!document.querySelector(".fixed-table-loading")?.getClientRects().length;
+  return { ready: true, rows, empty: !rows.length && !loading && !!document.querySelector("#table tbody tr.no-records-found") };
 }
 
-async function clickPackDownloadLinks(ids) {
+// need：{ 编号: { min: 最早可以是哪天打包的, day: 表格里的下载链接写着哪天 } }。最后真正要下的地址再核对一次，
+// 比 min 早、或者看不出是哪天的，都不下（refused）
+async function clickPackDownloadLinks(ids, need) {
   // 打包记录页是嵌在后台大框架里的；只在真正有打包记录表格的那一层点，其它层返回“没准备好”
   if (!/mutidownloadlog/i.test(location.pathname) || !document.querySelector("#table")) return { ready: false };
-  const clicked = [], missing = [], links = [];
+  const clicked = [], missing = [], links = [], refused = [];
   for (const id of ids) {
-    const link = [...document.querySelectorAll('#table a[title="下载"], #table a[href*="/ids/"]')].find(item => item.getAttribute("href")?.includes(`/ids/${id}`) && (item.title === "下载" || (item.innerText || item.textContent || "").replace(/\s+/g, "") === "下载"));
+    const link = [...document.querySelectorAll('#table a[title="下载"], #table a[href*="/ids/"]')].find(item => item.getAttribute("href")?.match(/\/ids\/(\d+)/)?.[1] === String(id) && (item.title === "下载" || (item.innerText || item.textContent || "").replace(/\s+/g, "") === "下载"));
     if (!link) { missing.push(id); continue; }
     // 2026-12 起网站的“下载”按钮：先请求这个地址（网站记成“已下载”），再用 window.open 打开返回的 zip_link。
     // 插件替它点时没有真正的鼠标点击，window.open 会被浏览器拦掉，文件下不下来。
@@ -215,6 +228,8 @@ async function clickPackDownloadLinks(ids) {
       const url = ret?.zip_link || ret?.data?.zip_link || ret?.url || "";
       if (Number(ret?.code) === 1 && /^https?:\/\//.test(url)) zip = url;
     } catch (_) {}
+    const day = zip ? zip.match(/ziptemp(?:\/|%2F)(\d{8})(?:\/|%2F)/i)?.[1] || "" : need[id].day;
+    if (!day || day < need[id].min) { refused.push({ id, day }); continue; }
     if (zip) links.push({ id, url: zip });
     else link.click();
     clicked.push(id);
@@ -222,8 +237,12 @@ async function clickPackDownloadLinks(ids) {
   }
   // 刷新一下表格，让“是否下载”显示成“已下载”（和网站自己点下载后一样）
   if (links.length) document.querySelector(".btn-refresh")?.click();
-  return { ready: true, clicked, missing, links };
+  return { ready: true, clicked, missing, links, refused };
 }
+
+// 下载链接 ziptemp/20261228/ 里的日期：打包那一刻的中国日期（不是计划日期）
+const packDay = url => String(url || "").match(/ziptemp(?:\/|%2F)(\d{8})(?:\/|%2F)/i)?.[1] || "";
+const chinaDay = ms => new Date(ms + 8 * 3600000).toISOString().slice(0, 10).replace(/-/g, "");
 
 // 打包文件名 = 计划名 + “-6位随机数” + “【仓库】” + .zip，例如
 // “甲-7，示例计划-123456【某某仓库】.zip”。去掉后缀才能和计划名精确比较。
@@ -277,11 +296,12 @@ async function runPlanDownloadBatch(message) {
   await startAutoWatch();
 
   await setPlanDownloadState(`准备下载 ${plans.length} 个计划，先检查打包记录第一页…`);
-  let logTab;
+  let logTab, clockOffset = null;
   const openLog = async () => {
     logTab = await openOwnTab({ url: logUrlFor(sourceTab.url), active: false, windowId: sourceTab.windowId }).catch(() => openOwnTab({ url: logUrlFor(sourceTab.url), active: false }));
     const prepared = await executeInPackFrame(logTab.id, preparePackLogTable);
     if (!prepared.ready) throw new Error("无法打开打包记录筛选页面。");
+    clockOffset = prepared.offset ?? clockOffset;
   };
   // 打包记录页中途被关掉：重新打开接着看，不让整批停在这里
   let reopened = 0;
@@ -294,12 +314,28 @@ async function runPlanDownloadBatch(message) {
     }
   };
   await openLog();
-  const initial = await inLog(collectPackLogRows, [], true);
-  const initialRows = initial.rows.filter(row => row.type === "生产稿件" && row.origin === "生产计划");
-  // 每天的计划标题经常一样（例如“甲-1，大组1001多件”），压缩包名里没有计划编号和计划日期
-  // （下载链接里的 ziptemp/日期 是“打包那一刻的中国日期”，美国白天打包时会是第二天，不能拿来认计划）。
-  // 所以每次都由插件自己提交打包，只认提交之后新出现的记录；再按“去掉随机数和仓库后缀后完全同名”匹配，
-  // 避免“大组1001多件”误配到“大组1001多件-很多件”。
+  // 每天的计划标题经常一样（例如“甲-1，大组1001多件”），压缩包名里没有计划编号和计划日期。
+  // 所以每次都由插件自己提交打包，要过两道锁才下，宁可不下也不能下成别的日期的：
+  // 1. 这一行的编号比点「下载」之前见过的最大编号还大。只看“刚才表里没有”不行：表格先出一小页，后来才出满 100 行，昨天的就成了“新的”。
+  // 2. 下载链接里的打包日期（中国日期）不早于点「下载」那天。它不是计划日期，昨天的计划今天又打包一次也是今天，所以只能当第二道。
+  // 再按“去掉随机数和仓库后缀后完全同名”匹配，避免“大组1001多件”误配到“大组1001多件-很多件”。
+  let logTop = 0, logPending = new Set(), logReadAt = 0;       // 见过的最大编号；还没有编号的行（按压缩包名记）；几点读的
+  const readLog = async refresh => {
+    const snap = await inLog(collectPackLogRows, [refresh], true);
+    logTop = Math.max(logTop, ...snap.rows.map(row => Number(row.id) || 0));
+    logPending = new Set(snap.rows.filter(row => !row.id).map(row => row.fileName));
+    logReadAt = Date.now();
+    return snap;
+  };
+  // 一行都没读到：多半还在加载，这时不知道哪些是旧的，不能点。网站明确说没有记录（连着 3 次）才算真的是空的
+  let emptyStart = false;
+  for (let snap = await readLog(false), n = 0, none = 0; !snap.rows.length; n++) {
+    none = snap.empty ? none + 1 : 0;
+    if (none >= 3) { emptyStart = true; break; }
+    if (n >= 12) throw new Error("打包记录一直没加载出来，认不出哪些是旧的，所以没有下载。看一下网络，再点「再试一次」");
+    await wait(1000);
+    snap = await readLog(true);
+  }
   // 压缩包名里带【计划编号】时（老格式），编号必须对得上；不带编号就按名称认
   const newestMatch = (plan, rows) => {
     const usable = rows.filter(row => {
@@ -308,25 +344,57 @@ async function runPlanDownloadBatch(message) {
     });
     return usable.find(row => packBaseName(row.fileName) === plan.alias)
       || usable.find(row => normalizePackName(row.fileName) === plan.alias)
-      // 文件名格式对不上时的后备：包含计划名，且计划名后面紧接的不是别的文字（只能是 -数字 或 【）
-      || usable.find(row => { const n = normalizePackName(row.fileName); const k = n.indexOf(plan.alias); return k >= 0 && /^(-\d|【|$)/.test(n.slice(k + plan.alias.length)); });
+      // 文件名格式对不上时的后备：包含计划名，且计划名后面紧接的不是别的文字（只能是 -6位数字 或 【；“-2件”是另一个计划）
+      || usable.find(row => { const n = normalizePackName(row.fileName); const k = n.indexOf(plan.alias); return k >= 0 && /^(-\d{6}(?!\d)|【|$)/.test(n.slice(k + plan.alias.length)); });
   };
 
   // 打包记录里已有的旧记录一律不用（可能是别的日期的同名计划），每个计划都重新提交一次
   // 插件自己再试的（resume）：上次已经点过「下载」，先找上次之后出来的记录，找不到才重新提交，免得同一个计划打包两份
   const needsSubmit = plans.filter(p => !p.resume);
 
-  // 提交前就在打包记录里的旧行都不算，只认新出来的
-  const oldRowIds = new Set(initialRows.map(row => row.id));
-  const newestRow = Math.max(0, ...initial.rows.map(row => Number(row.id) || 0));
-  const isNew = (plan, row) => plan.resume ? Number(row.id) > plan.resume.sinceRow : !oldRowIds.has(row.id);
   const resubmitted = new Set();
   const clickedAt = new Map();
-  const takeResumed = list => { for (const p of list) if (p.resume) { resubmitted.add(p.id); clickedAt.set(p.id, Date.now()); } };
+  // 每个计划：点之前打包记录到哪一行（base）、点了几次和几点点的（clicks）、只能是哪一行（only，再下同一个包）、见过的更早打包的同名包（oldSeen）
+  const base = new Map(), clicks = new Map(), only = new Map(), oldSeen = new Map();
+  const takeResumed = list => { for (const p of list) if (p.resume) {
+    resubmitted.add(p.id); clickedAt.set(p.id, Date.now());
+    clicks.set(p.id, p.resume.clicks?.length ? p.resume.clicks : [Date.now()]);
+    if (p.resume.rowId) only.set(p.id, String(p.resume.rowId)); else base.set(p.id, { top: p.resume.sinceRow, names: new Set() });
+  } };
   takeResumed(plans);
+  // 最早可以是哪天打包的：第一次点的那一刻的中国日期（留 10 分钟，免得正好在中国半夜前后）
+  const minDay = plan => chinaDay(Math.min(...clicks.get(plan.id)) + (clockOffset || 0) - 600000);
+  // 创建时间是不是正好在点的那一下。网页写的是哪个时区不知道，所以只比 15 分钟以内的部分；看不出来就是 null
+  const madeByClick = (plan, row) => {
+    const t = row.createdAt.match(/\d{1,2}:(\d{2}):(\d{2})/);
+    if (!t || clockOffset === null) return null;
+    return clicks.get(plan.id).some(at => { const late = (((t[1] * 60 + +t[2] - (at + clockOffset) / 1000) % 900) + 900) % 900; return late <= 20 || late >= 895; });
+  };
+  // 这个计划对应打包记录里的哪一行。unsure：有几份同名的新记录，分不出哪份是这次点的
+  const pickRow = (plan, rows, others) => {
+    if (only.has(plan.id)) return { row: rows.find(r => r.id === only.get(plan.id)) };
+    const from = base.get(plan.id);
+    if (!from) return {};
+    const fresh = rows.filter(r => (!r.id || Number(r.id) > from.top) && !from.names.has(r.fileName) && !others.has(r.id) && !failedRows.has(r.id));
+    const first = newestMatch(plan, fresh);
+    if (!first) return {};
+    let same = fresh.filter(r => packBaseName(r.fileName) === packBaseName(first.fileName) && newestMatch(plan, [r]));
+    const old = same.filter(r => packDay(r.link) && packDay(r.link) < minDay(plan));
+    if (old.length) {
+      oldSeen.set(plan.id, packDay(old[0].link)); same = same.filter(r => !old.includes(r));
+      if (old.some(r => r.id === assigned.get(plan.id))) assigned.delete(plan.id);       // 还在打包时看不到日期，打包好才看出来
+    }
+    const times = clicks.get(plan.id).length;
+    if (same.length > 1) {
+      const mine = same.filter(r => madeByClick(plan, r));
+      if (mine.length && mine.length <= times) same = mine;
+      else if (same.length > times) return { unsure: true };
+    }
+    return { row: same.find(r => r.id && r.id === assigned.get(plan.id)) || same[0] };
+  };
   let waiting = [];
   let recheck = [], recheckAt = 0;          // 按钮没认出来 / 页面上没找到的：可能网页正好在刷新，20 秒后再看一次
-  const recheckedOnce = new Set();
+  const recheckedOnce = new Set(), packedAgain = new Set();     // packedAgain：分不出哪份是自己的，重新打包过一次
   // 每个计划认定一条打包记录就不再换（同事又打包一次，也不会下出两份）；failedRows：打包失败的那几条不再看
   const assigned = new Map(), matchedBy = new Map(), failedRows = new Set(), repacked = new Set(), packTries = new Map();
   // 没下成、不再等的计划：记下原因，从这一批里拿掉
@@ -335,8 +403,8 @@ async function runPlanDownloadBatch(message) {
     triedIds.delete(assigned.get(p.id));        // 要再来一次的，同一条打包记录也得能再点
     plans.splice(0, plans.length, ...plans.filter(q => q.id !== p.id));
     waiting = waiting.filter(q => q.id !== p.id); recheck = recheck.filter(q => q.id !== p.id);
-    for (const m of [assigned, matchedBy, clickedAt, packTries]) m.delete(p.id);
-    for (const s of [resubmitted, recheckedOnce, repacked]) s.delete(p.id);
+    for (const m of [assigned, matchedBy, clickedAt, packTries, base, clicks, only, oldSeen]) m.delete(p.id);
+    for (const s of [resubmitted, recheckedOnce, repacked, packedAgain]) s.delete(p.id);
   };
   const giveUp = async (list, reason, extra) => {
     if (!list.length) return;
@@ -345,8 +413,11 @@ async function runPlanDownloadBatch(message) {
   };
   const submit = async list => {
     if (message.planFrameId === null) { await giveUp(list, `计划页面没开着：打开生产计划，搜 ${date}，再点「再试一次」`); return { clicked: [], notReady: [] }; }
+    // 点之前打包记录到哪一行：刚读过就用刚才的，不然再读一次。点过、只是一直没看到记录的，还从第一次点的时候算起
+    if (Date.now() - logReadAt > 5000) await readLog(true);
+    for (const p of list) { only.delete(p.id); if (!base.has(p.id) || !clicks.has(p.id)) base.set(p.id, { top: logTop, names: logPending }); }
     // 先记下「点过了」再去点：点到一半后台重启，也知道先去打包记录里找
-    await withLedger(all => { for (const p of list) { const e = all[ledgerKey(date, p.id)]; if (e) Object.assign(e, { stage: "pack", clicked: true, rowId: null, sinceRow: p.resume ? p.resume.sinceRow : newestRow, at: Date.now() }); } });
+    await withLedger(all => { for (const p of list) { const e = all[ledgerKey(date, p.id)]; if (e) Object.assign(e, { stage: "pack", clicked: true, rowId: null, sinceRow: base.get(p.id).top, clicks: [...clicks.get(p.id) || [], Date.now()], at: Date.now() }); } });
     try { await chrome.scripting.executeScript({ target: { tabId: message.sourceTabId, frameIds: [...new Set([message.planFrameId, 0])] }, func: installDialogHook, world: "MAIN" }); } catch (_) {}
     let result;
     try {
@@ -358,11 +429,11 @@ async function runPlanDownloadBatch(message) {
       await giveUp(list, `计划页面关掉了或换了页面：重新打开生产计划，搜 ${date}，再点「再试一次」`, { clicked: false });
       return { clicked: [], notReady: [] };
     }
-    for (const p of r.clicked) { resubmitted.add(p.id); clickedAt.set(p.id, Date.now()); }
+    for (const p of r.clicked) { resubmitted.add(p.id); clickedAt.set(p.id, Date.now()); clicks.set(p.id, [...clicks.get(p.id) || [], p.at || Date.now()]); }
     const has = (items, p) => items.some(x => x.id === p.id);
     waiting = waiting.filter(p => !list.includes(p)).concat(list.filter(p => has(r.notReady, p)));
     recheck = recheck.filter(p => !list.includes(p));
-    await withLedger(all => { for (const p of list) { const e = all[ledgerKey(date, p.id)]; if (e && !has(r.clicked, p)) Object.assign(e, { clicked: false, stage: has(r.notReady, p) ? "wait" : "pack" }); } });
+    await withLedger(all => { for (const p of list) { const e = all[ledgerKey(date, p.id)]; if (e) Object.assign(e, has(r.clicked, p) ? { clicks: clicks.get(p.id) } : { clicked: false, stage: has(r.notReady, p) ? "wait" : "pack" }); } });
     const odd = list.filter(p => has(r.skipped, p) || has(r.missing, p));
     const first = odd.filter(p => !recheckedOnce.has(p.id));
     for (const p of first) { recheckedOnce.add(p.id); recheck.push(p); }
@@ -392,10 +463,19 @@ async function runPlanDownloadBatch(message) {
     await rememberPackDates(matched.filter(m => fresh.includes(m.row.id)).map(m => m.row.fileName), message.date);
     await addAutoWatchExpected(fresh.length);       // 先记下要等这几个压缩包，再去点
     let r;
-    try { r = await inLog(clickPackDownloadLinks, [fresh]); }
+    const need = Object.fromEntries(matched.filter(m => fresh.includes(m.row.id)).map(m => [m.row.id, { min: minDay(m.plan), day: packDay(m.row.link) }]));
+    try { r = await inLog(clickPackDownloadLinks, [fresh, need]); }
     catch (e) { await addAutoWatchExpected(-fresh.length); throw e; }
+    // 网站给的地址是以前打包的，或者看不出是哪天的：不下，说清楚
+    for (const { id, day } of r.refused) {
+      const m = matched.find(m => m.row.id === id);
+      await forgetPackDate(m.row.fileName);
+      failedRows.add(id);
+      await giveUp([m.plan], day ? `网站给的是 ${Number(day.slice(4, 6))}.${Number(day.slice(6))} 打包的旧文件，没有下` : "下载地址里看不出是哪天打包的，怕下错，没有下", { clicked: false, rowId: null, watchAgain: false });
+    }
+    if (r.refused.length) { await addAutoWatchExpected(-r.refused.length); matched = [...matchedBy.values()]; }
     // 网站返回的压缩包地址：由插件直接下载（不会被浏览器的弹窗拦截挡掉）
-    const entryOf = id => { const m = matched.find(m => m.row.id === id); return { key: ledgerKey(date, m?.plan.id), info: { rowId: id, fileName: m?.row.fileName || "", clicked: true } }; };
+    const entryOf = id => { const m = matched.find(m => m.row.id === id); return { key: ledgerKey(date, m?.plan.id), info: { rowId: id, sure: true, fileName: m?.row.fileName || "", clicked: true } }; };
     for (const { id, url } of r.links || []) {
       const { key, info } = entryOf(id);
       try { await noteDownload(key, await chrome.downloads.download({ url, conflictAction: "uniquify", saveAs: false }), { ...info, url }); }
@@ -408,7 +488,7 @@ async function runPlanDownloadBatch(message) {
       const m = matched.find(m => m.row.id === id); if (!m) continue;
       const n = (packTries.get(m.plan.id) || 0) + 1; packTries.set(m.plan.id, n);
       if (n < 3) { triedIds.delete(id); needPoll = true; }
-      else await withLedger(all => { const e = all[ledgerKey(date, m.plan.id)]; if (e && e.stage !== "zip") { Object.assign(e, { rowId: id, fileName: m.row.fileName }); zipFailed(e, "打包记录里的下载没点到", { relink: true }); } });
+      else await withLedger(all => { const e = all[ledgerKey(date, m.plan.id)]; if (e && e.stage !== "zip") { Object.assign(e, { rowId: id, sure: true, fileName: m.row.fileName }); zipFailed(e, "打包记录里的下载没点到", { relink: true }); } });
     }
     await addAutoWatchExpected(-r.missing.length);  // 没点到的不用等
     downloadAction.clicked.push(...r.clicked); downloadAction.missing.push(...r.missing);
@@ -453,18 +533,28 @@ async function runPlanDownloadBatch(message) {
       continue;
     }
     needPoll = false;
-    const snapshot = await inLog(collectPackLogRows, [true], true);
+    const snapshot = await readLog(true);
     const currentRows = snapshot.rows.filter(row => row.type === "生产稿件" && row.origin === "生产计划");
     const hasRecord = new Set(matchedBy.keys());
-    const again = [];
+    const again = [], unsure = [];
+    // 刚才说一条记录都没有，现在一下子出来很多：刚才其实没读到，分不清新旧
+    if (emptyStart && snapshot.rows.length > [...clicks.values()].reduce((n, c) => n + c.length, 0)) {
+      emptyStart = false;
+      await giveUp(active.filter(p => !matchedBy.has(p.id)), "打包记录刚才没读全，认不准哪份是刚打包的，没有下", { clicked: false, rowId: null });
+    }
+    const book = await readLedger();
     for (const plan of active) {
-      if (matchedBy.has(plan.id)) continue;
-      const taken = new Set([...assigned].filter(([id]) => id !== plan.id).map(([, row]) => row));
-      const row = currentRows.find(r => r.id === assigned.get(plan.id)) || newestMatch(plan, currentRows.filter(r => isNew(plan, r) && !taken.has(r.id) && !failedRows.has(r.id)));
+      if (matchedBy.has(plan.id) || !plans.includes(plan)) continue;
+      // 别的计划（包括别的日期的）已经认定的那几行不算
+      const key = ledgerKey(date, plan.id);
+      const taken = new Set([...[...assigned].filter(([id]) => id !== plan.id).map(([, row]) => row), ...Object.values(book).filter(e => e.key !== key && e.sure && e.rowId).map(e => String(e.rowId))]);
+      const { row, unsure: mixed } = pickRow(plan, currentRows, taken);
+      if (mixed) { hasRecord.add(plan.id); unsure.push(plan); continue; }
       if (!row) { if (assigned.has(plan.id)) hasRecord.add(plan.id); continue; }
       hasRecord.add(plan.id);
+      if (!row.id) continue;          // 正在打包，还没有「下载」按钮
       if (row.status.includes("打包失败")) { failedRows.add(row.id); assigned.delete(plan.id); again.push(plan); continue; }
-      if (assigned.get(plan.id) !== row.id) { assigned.set(plan.id, row.id); await setEntry(ledgerKey(date, plan.id), { rowId: row.id }); }
+      if (assigned.get(plan.id) !== row.id) { assigned.set(plan.id, row.id); await setEntry(key, { rowId: row.id, sure: true }); }
       if (row.status.includes("打包完成")) matchedBy.set(plan.id, { plan, row });
     }
     matched = [...matchedBy.values()];
@@ -475,6 +565,15 @@ async function runPlanDownloadBatch(message) {
       once.forEach(p => repacked.add(p.id));
       if (once.length) { await submit(once); timeoutAt = Math.max(timeoutAt, Date.now() + 10 * 60 * 1000); }
     }
+    // 有几份同名的新记录（同事正好也在打包同名的，可能是别的日期）：重新打包一次，只认那之后的；还分不出就不下
+    if (unsure.length) {
+      await giveUp(unsure.filter(p => packedAgain.has(p.id)), "打包记录里同时有几份同名的，认不准哪份是这天的，没有下", { clicked: false, rowId: null });
+      const once = unsure.filter(p => plans.includes(p));
+      for (const p of once) { packedAgain.add(p.id); assigned.delete(p.id); base.delete(p.id); clicks.delete(p.id); }
+      if (once.length) { await submit(once); timeoutAt = Math.max(timeoutAt, Date.now() + 10 * 60 * 1000); }
+    }
+    // 过了 90 秒，只看到以前打包的同名包：再点也一样，直接说
+    await giveUp(active.filter(p => plans.includes(p) && !hasRecord.has(p.id) && oldSeen.has(p.id) && Date.now() - (clickedAt.get(p.id) || Date.now()) > NO_RECORD_SECONDS * 1000), p => `只找到 ${Number(oldSeen.get(p.id).slice(4, 6))}.${Number(oldSeen.get(p.id).slice(6))} 打包的同名旧文件，没有下（电脑日期不对也会这样）`, { clicked: false, rowId: null, watchAgain: false });
     // 点了但 90 秒还一条新记录都没有：多半是网站后来才提示“未生成”，放回等待名单再试。
     // 已经有记录、还在“打包中”的不算（打包慢而已，再点会重复打包）
     for (const plan of active) {
@@ -541,6 +640,12 @@ async function rememberPackDates(fileNames, date) {
   const now = Date.now();
   for (const k of Object.keys(all)) if (now - all[k].at > 4 * 86400000) delete all[k];
   for (const f of fileNames) all[String(f).trim().replace(/\.zip$/i, "")] = { d, at: now };
+  await chrome.storage.local.set({ packDates: all });
+}
+
+async function forgetPackDate(fileName) {
+  const all = (await chrome.storage.local.get("packDates")).packDates || {};
+  delete all[String(fileName).trim().replace(/\.zip$/i, "")];
   await chrome.storage.local.set({ packDates: all });
 }
 

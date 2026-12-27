@@ -14,7 +14,8 @@ const MAX_RESUMES = 3;
 const LEDGER_ACTIVE = ["submit", "wait", "pack", "zip", "retry", "got", "psd"];
 // submit 刚交出去 → wait 稿件还在制作 → pack 打包中 → zip 正在下载 → got 下好了，等整理 → done
 // retry 等着自动再下；psd 等着自动再转；bad 没弄成；dropped 你说不用管了
-// clicked 在计划页面上点过「下载」了；rowId / sinceRow 它在打包记录里是哪一行 / 点之前最新的是哪一行；watchAgain 盯新计划可以过一会儿自己再试
+// clicked 在计划页面上点过「下载」了；rowId / sinceRow 它在打包记录里是哪一行 / 点之前最新的是哪一行；
+// clicks 几点点的；sure 这一行核对过是自己点出来的（2.24.0 以前记的没有，不能信，要重新打包）；watchAgain 盯新计划可以过一会儿自己再试
 const ledgerKey = (date, id) => `${date || ""}|${id}`;
 const readLedger = async () => (await chrome.storage.local.get(LEDGER_KEY))[LEDGER_KEY] || {};
 
@@ -218,6 +219,14 @@ async function ledgerStep() {
   }
 }
 
+// 上次点过的，回打包记录里找哪一行：认定过的只能是那一行（之后的同名包可能是别的日期的）；
+// 还没认定的，从点之前的最后一行往后找，只限刚点过几小时的。都不是就返回 null：重新打包，只认新的
+function resumeOf(e) {
+  if (e.rowId && e.sure) return { rowId: e.rowId, clicks: e.clicks };
+  if (e.clicked && e.sinceRow && e.clicks?.length && Date.now() - e.clicks.at(-1) < RESUME_HOURS * 3600000) return { sinceRow: e.sinceRow, clicks: e.clicks };
+  return null;
+}
+
 async function runRetries() {
   const due = Object.values(await readLedger()).filter(e => e.stage === "retry" && e.nextAt <= Date.now());
   if (!due.length) return;
@@ -226,7 +235,7 @@ async function runRetries() {
     await withLedger(all => { for (const e of due) if (all[e.key]?.stage === "retry") all[e.key].nextAt = Date.now() + OFFLINE_WAIT_SECONDS * 1000; });
     return;
   }
-  const direct = due.filter(e => !e.relink && e.url);
+  const direct = due.filter(e => !e.relink && e.url && e.sure);
   if (direct.length) {
     await startAutoWatch();
     await addAutoWatchExpected(direct.length);
@@ -241,20 +250,20 @@ async function runRetries() {
     if (!planDownloadRunning) await endAutoWatch();
   }
   // 要回打包记录里重新拿的：一天一批，当前这批没结束就等下次
-  const rest = due.filter(e => e.relink || !e.url);
+  const rest = due.filter(e => !direct.includes(e));
   if (!rest.length || printThenRunning) return;
   const date = rest[0].date, list = rest.filter(e => e.date === date);
   if (planDownloadRunning && !(currentBatch && currentBatch.date === date)) return;
   const page = await findPlanPage(date, list.map(e => e.tabId));
   if (planDownloadRunning && !(currentBatch && currentBatch.date === date) || printThenRunning) return;    // 找页面的这一下，别的下载开始了
   // 没有压缩包记录的要在计划页面上点，页面不在就点不了
-  const stuck = page?.frameId !== undefined && page.frameId !== null ? [] : page ? list.filter(e => !e.rowId) : list;
+  const stuck = page?.frameId !== undefined && page.frameId !== null ? [] : page ? list.filter(e => !resumeOf(e)?.rowId) : list;
   if (stuck.length) await withLedger(all => {
     for (const e of stuck) if (all[e.key]?.stage === "retry") setBad(all[e.key], "batch", `${e.why ? `${e.why}；` : ""}计划页面没开着：打开生产计划，搜 ${date}，再点「再试一次」`, { relink: true, watchAgain: true });
   });
   const go = list.filter(e => !stuck.includes(e));
   if (!go.length) return;
-  const plans = go.map(e => ({ id: e.id, title: e.title, resume: e.rowId ? { sinceRow: Number(e.rowId) - 1 } : e.clicked ? { sinceRow: e.sinceRow || 0 } : null }));
+  const plans = go.map(e => ({ id: e.id, title: e.title, resume: resumeOf(e) }));
   for (const e of go) if (e.dlId) await chrome.downloads.cancel(e.dlId).catch(() => {});
   if (planDownloadRunning && currentBatch) { await noteStart(date, plans, { again: true }); currentBatch?.add.push(...plans); return; }     // 正好收尾了也没关系，下次接着
   startBatch({ sourceTabId: page.tabId, planFrameId: page.frameId ?? null, date, plans, fromWatch: true, again: true });
