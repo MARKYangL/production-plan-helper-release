@@ -17,12 +17,14 @@ param(
   [scriptblock]$Progress = $null,  # 等的时候，进度交给它显示
   [int]$IdleSeconds = 180,         # 等的时候，这么久没有新的 PSD 出来就不等了
   [int]$PollMs = 1500,             # 等的时候，隔多久看一次
+  [int]$SettleSeconds = 60,        # 没存完的 PSD 这么久没动过，才当成不会再写了
   [string]$Photoshop = "",         # 指定 Photoshop 程序（不填就自动找；也可以用环境变量 ZHUANPS_PHOTOSHOP 指定）
   [string]$StateDir = "",
   [string]$ExpectJson = "",        # 插件给的：这次一定要整理到的压缩包（完整路径，一个 JSON 数组）；不在下载文件夹里的也整理
   [string]$FoldersJson = "",       # 插件给的：数一数这些计划文件夹里还有几张没转成 PSD
   [string]$AgainJson = "",         # 插件给的：你点了「再试一次」，这些计划文件夹里没转成的重新转（试过两次的也转）
   [scriptblock]$Report = $null,    # 每个压缩包弄成什么样，交给插件记账
+  [hashtable]$Ask = $null,         # 要人选用哪个 Photoshop 时，把找到的放在这里交给插件去问（不在这里等）
   [string]$DatesJson = ""          # 插件给的「压缩包名 → 计划日期(M.D)」，最准；没有时才看下载地址           # 放「还没转好的图片清单」的文件夹（不填就用 本机应用数据\生产计划助手）
 )
 
@@ -106,34 +108,27 @@ function Get-FreePath([string]$path) {
   return $path
 }
 
-function Find-PhotoshopAll {
-  $found = @()
-  foreach ($root in @("HKLM:\SOFTWARE\Adobe\Photoshop", "HKLM:\SOFTWARE\WOW6432Node\Adobe\Photoshop")) {
-    try {
-      Get-ChildItem $root -ErrorAction Stop | ForEach-Object {
-        $p = (Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue).ApplicationPath
-        if ($p) { $exe = Join-Path $p "Photoshop.exe"; if (Test-Path -LiteralPath $exe) { $found += Get-Item -LiteralPath $exe } }
-      }
-    } catch {}
-  }
-  foreach ($pf in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
-    if ($pf) { $found += Get-ChildItem -Path (Join-Path $pf "Adobe\Adobe Photoshop*\Photoshop.exe") -ErrorAction SilentlyContinue }
-  }
-  return @($found | Sort-Object FullName -Unique | Sort-Object LastWriteTime -Descending | ForEach-Object { $_.FullName })
-}
-function Find-Photoshop { return (Find-PhotoshopAll | Select-Object -First 1) }
+# 找 Photoshop、记住用哪个、自动化接口叫什么名字
+. (Join-Path $PSScriptRoot "find_photoshop.ps1") -StateDir $StateDir
 
-# 这个 Photoshop 的自动化接口（COM）叫什么名字，start_zhuanps.ps1 依次试。
-# 每个版本有自己的名字：主版本号减 7 再乘 10（2024 是 25 → 180，2025 是 26 → 190）。
-# 不带版本号的名字指向最后装的那个；装了几个版本时不用它，免得叫错版本（动作面板是每个版本各一份）。
-function Get-PsProgIds([string]$exe) {
-  $ids = @()
-  try {
-    $major = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe).FileMajorPart
-    if ($major -gt 7) { $ids += ("Photoshop.Application.{0}" -f (($major - 7) * 10)) }
-  } catch {}
-  if (@(Find-PhotoshopAll).Count -le 1) { $ids += "Photoshop.Application" }
-  return $ids
+# 双击 bat 的方式：在窗口里问用哪个 Photoshop
+function Read-PsPick($r) {
+  Say ""
+  Say (Get-PsNeedText $r)
+  $n = 0
+  foreach ($i in $r.list) { $n++; Say ("  {0}  {1}{2}  {3}" -f $n, $(if ($i.running) { "[开着] " } else { "" }), (Get-PsLabel $i), $i.path) }
+  Say "  0  都不是，自己找 Photoshop.exe"
+  while ($true) {
+    $t = ([string](Read-Host "输入数字，按回车（直接按回车 = 这次先不转）")).Trim()
+    if (-not $t) { return $r }
+    try {
+      if ($t -eq "0") { $p = Show-PsBrowse } elseif ($t -match '^\d+$' -and [int]$t -le $r.list.Count) { $p = $r.list[[int]$t - 1].path } else { continue }
+      if (-not $p) { continue }
+      $null = Test-PsPick $p
+      Save-PsChoice $p
+      return @{ path = $p; need = ""; list = $r.list; saved = $p }
+    } catch { Say ("  " + $_.Exception.Message) }
+  }
 }
 
 # 插件给的 JSON 数组 → 字符串数组
@@ -143,7 +138,7 @@ function Read-List([string]$json) {
 }
 # 这个文件夹里还没转成 PSD 的图片
 function Get-Unconverted([string]$dir) {
-  return @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.(png|jpe?g|tiff?)$' -and -not (Test-Path -LiteralPath (Get-PsdPath $_.FullName)) } | ForEach-Object { $_.FullName })
+  return @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match '\.(png|jpe?g|tiff?)$' -and -not (Test-Psd (Get-PsdPath $_.FullName)) } | ForEach-Object { $_.FullName })
 }
 
 function Write-Utf8Bom([string]$path, [string]$text) {
@@ -152,6 +147,132 @@ function Write-Utf8Bom([string]$path, [string]$text) {
 
 # 一张图片转好后的 PSD：和图片在同一个文件夹、同名、后缀 .psd
 function Get-PsdPath([string]$path) { return [IO.Path]::ChangeExtension($path, ".psd") }
+
+# PSD 存完了没有。存到一半断电、磁盘满，会留下空的或者少一截的 .psd，有这个文件不等于转好了。
+# PSD 自己写着每一段有多长，最后一段要真的在。打不开（正在存）的算没存完。排版工具里也是这样查的（Scan.ps1）
+try {
+  if (-not ("HyPsd" -as [type])) {
+    Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+public static class HyPsd {
+  static readonly Dictionary<string, bool> known = new Dictionary<string, bool>();
+  public static bool Whole(string path) {
+    var f = new FileInfo(path); if (!f.Exists || f.Length == 0) return false;
+    var key = path + "|" + f.Length + "|" + f.LastWriteTimeUtc.Ticks; bool b;
+    if (known.TryGetValue(key, out b)) return b;
+    try { using (var s = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096)) b = Read(s); }
+    catch { return false; }
+    known[key] = b; return b;
+  }
+  static bool Read(Stream s) {
+    long all = s.Length; if (all < 26) return false;
+    var h = Take(s, 26);
+    if (h[0] != '8' || h[1] != 'B' || h[2] != 'P' || h[3] != 'S') return false;
+    int v = h[5]; if (v != 1 && v != 2) return true;
+    long channels = Num(h, 12, 2), height = Num(h, 14, 4), width = Num(h, 18, 4), depth = Num(h, 22, 2), at = 26;
+    for (int part = 0; part < 3; part++) {
+      int n = part == 2 && v == 2 ? 8 : 4;
+      if (at + n > all) return false;
+      s.Position = at; at += n + Num(Take(s, n), 0, n);
+      if (at > all) return false;
+    }
+    if (at + 2 > all) return false;
+    s.Position = at; long how = Num(Take(s, 2), 0, 2); at += 2;
+    if (how == 0) return at + channels * height * ((width * depth + 7) / 8) <= all;
+    if (how == 1) {
+      int n = v == 2 ? 4 : 2; long rows = channels * height;
+      if (rows <= 0 || rows > 20000000) return true;
+      if (at + rows * n > all) return false;
+      var t = Take(s, (int)(rows * n)); long sum = 0; for (int i = 0; i < t.Length; i += n) sum += Num(t, i, n);
+      return at + rows * n + sum <= all;
+    }
+    return true;
+  }
+  static long Num(byte[] b, int at, int n) { long x = 0; for (int i = 0; i < n; i++) x = x << 8 | b[at + i]; return x; }
+  static byte[] Take(Stream s, int n) { var b = new byte[n]; int k = 0, r; while (k < n && (r = s.Read(b, k, n - k)) > 0) k += r; if (k < n) throw new EndOfStreamException(); return b; }
+}
+'@
+  }
+} catch {}
+$script:PsdCheck = [bool]("HyPsd" -as [type])
+function Test-Psd([string]$path) {
+  if ($script:PsdCheck) { return [HyPsd]::Whole($path) }
+  # 编译不了（被安全软件拦了）：至少不是空的
+  $f = Get-Item -LiteralPath $path -ErrorAction SilentlyContinue
+  return ($null -ne $f -and $f.Length -gt 0)
+}
+# 没存完的 .psd 不挪开的话，Photoshop 会以为转过了。不删，改个名字留在旁边（万一其实是好的）：a1.psd → a1.psd.没存完
+# 重转后是好的，才删掉挪开的那份；重转后一张都没有，就把它放回来；重转后还是查不过，就留着新的，不再自己转（Test-OddPsd）
+function Get-AsidePsd([string]$image) {
+  $psd = Get-PsdPath $image
+  $all = @(); $p = "$psd.没存完"
+  for ($i = 2; [IO.File]::Exists($p); $i++) { $all += $p; $p = "$psd.没存完$i" }
+  return $all
+}
+function Test-BrokenPsd([string]$image) {
+  $psd = Get-PsdPath $image
+  return ($psd -ne $image -and [IO.File]::Exists($psd) -and [IO.File]::Exists($image) -and -not (Test-Psd $psd))
+}
+# 重转过一次，出来的还是像没存完：可能是盘满了，也可能是我们看错了。让人看一眼，不自己再转
+function Test-OddPsd([string]$image) { return ((Test-BrokenPsd $image) -and @(Get-AsidePsd $image).Count -gt 0) }
+# 刚写过的可能还在存：等到它满一分钟没动过。等不到的交回去，这次不算试过
+function Wait-FreshPsd($images) {
+  $until = (Get-Date).AddSeconds($SettleSeconds + 15); $told = $false
+  while ($true) {
+    $fresh = @($images | Where-Object { (Test-BrokenPsd $_) -and [Math]::Abs(((Get-Date) - [IO.File]::GetLastWriteTime((Get-PsdPath $_))).TotalSeconds) -lt $SettleSeconds })
+    if (-not $fresh.Count -or (Get-Date) -gt $until) { return $fresh }
+    if (-not $told) { $told = $true; Step ("有 {0} 张 PSD 刚写了一半，等它一分钟没动静再重新转" -f $fresh.Count) }
+    Start-Sleep -Milliseconds ([Math]::Min(1000, $PollMs))
+  }
+}
+function Move-BrokenPsd($images, $fresh) {
+  $n = 0
+  foreach ($p in $images) {
+    if ($fresh -contains $p -or -not (Test-BrokenPsd $p)) { continue }
+    $psd = Get-PsdPath $p; $to = "$psd.没存完"
+    for ($i = 2; [IO.File]::Exists($to) -and $i -lt 100; $i++) { $to = "$psd.没存完$i" }
+    try { [IO.File]::Move($psd, $to); $n++ } catch {}
+  }
+  return $n
+}
+function Complete-AsidePsd($images) {
+  foreach ($p in $images) {
+    $aside = @(Get-AsidePsd $p); if (-not $aside.Count) { continue }
+    $psd = Get-PsdPath $p
+    try {
+      if (-not [IO.File]::Exists($psd)) { [IO.File]::Move($aside[-1], $psd) }
+      elseif ($script:PsdCheck -and (Test-Psd $psd)) { foreach ($x in $aside) { [IO.File]::Delete($x) } }
+    } catch {}
+  }
+}
+# Photoshop 转的时候记下的出错原因（第一条）
+function Get-PsReason {
+  try {
+    if (-not (Test-Path -LiteralPath $errPath)) { return "" }
+    $b = [IO.File]::ReadAllBytes($errPath)
+    try { $t = (New-Object System.Text.UTF8Encoding($false, $true)).GetString($b) } catch { $t = [Text.Encoding]::Default.GetString($b) }
+    $lines = @($t -split '[\r\n]+' | ForEach-Object { $_.Trim([char]0xFEFF, ' ', "`t") } | Where-Object { $_ })
+    $hit = @($lines | Where-Object { $_ -match '错误|無法|无法|不能|已满|Error|could not|disk' }) + $lines | Select-Object -First 1
+    $hit = ([string]$hit) -replace '（', '(' -replace '）', ')'
+    if ($hit.Length -gt 120) { $hit = $hit.Substring(0, 120) + "…" }
+    return $hit
+  } catch { return "" }
+}
+# 图所在的盘快满了：转不出来多半就是它
+function Get-DiskNote([string]$path) {
+  try { $d = New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($path)); if ($d.AvailableFreeSpace -lt 1GB) { return ("，{0} 盘只剩 {1} MB 了" -f $d.Name.TrimEnd('\', ':'), [int]($d.AvailableFreeSpace / 1MB)) } } catch {}
+  return ""
+}
+# 这台电脑上的「转PS」是不是把 PSD 存在图片旁边：成过一次就记住；没记过的，看看同一天别的计划里有没有
+function Test-PsdBeside($images) {
+  if (Test-Path -LiteralPath (Get-StateFile "psd_beside.txt")) { return $true }
+  foreach ($root in @($images | ForEach-Object { Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $_)) } | Where-Object { $_ -and (Split-Path -Leaf $_) -like '提前打印*' } | Select-Object -Unique)) {
+    try { foreach ($f in [IO.Directory]::EnumerateFiles($root, "*.psd", [IO.SearchOption]::AllDirectories)) { foreach ($x in ".png", ".jpg", ".jpeg", ".tif", ".tiff") { if (Test-Path -LiteralPath ([IO.Path]::ChangeExtension($f, $x))) { return $true } } } } catch {}
+  }
+  return $false
+}
 
 # 「解压了但还没转成 PSD 的图片」清单：每行 = 试过几次 <Tab> 记下的时间 <Tab> 图片路径
 function Get-StateFile([string]$name) {
@@ -211,14 +332,20 @@ if ($Check) {
     if ($d) { Say ("计划日期：能从压缩包下载地址读出（{0} → 提前打印{1}）" -f $z.Name, $d) }
     else { Say ("计划日期：{0} 读不到下载地址，会用北京时间（提前打印{1}）" -f $z.Name, (Get-ChinaDate)) }
   } else { Say ("计划日期：暂时没有压缩包可检查；读不到时会用北京时间（今天是提前打印{0}）" -f (Get-ChinaDate)) }
-  $psExe = Find-Photoshop
-  if ($psExe) {
-    Say ("Photoshop：找到了（{0}）" -f $psExe)
+  $found = Resolve-Photoshop
+  $all = @(Find-PhotoshopAll)
+  if ($found.path) {
+    $info = Get-PsInfo $found.path
+    Say ("Photoshop：找到了，{0}（{1}）{2}" -f (Get-PsLabel $info), $info.path, $(if ($found.saved) { "，是你选的" } else { "" }))
     $direct = $false
-    foreach ($id in @(Get-PsProgIds $psExe)) { try { if ([Type]::GetTypeFromProgID($id)) { $direct = $true } } catch {} }
+    foreach ($id in @(Get-PsProgIds $info ($all.Count -le 1))) { try { if ([Type]::GetTypeFromProgID($id)) { $direct = $true } } catch {} }
     if ($direct) { Say "转PS 自动开始：可以，下载完直接开始，不用点确定" }
     else { Say "转PS 自动开始：这台电脑上 Photoshop 没登记自动化接口，会改成打开脚本文件，Photoshop 可能会问一次要不要运行" }
-  } else { Say "Photoshop：没找到。转PS 那一步需要你在 Photoshop 里手动运行脚本" }
+  } else {
+    if ($Ask) { $Ask.need = $found.need; $Ask.list = @(Convert-PsList $found.list); $Ask.text = Get-PsNeedText $found }
+    Say ("Photoshop：{0}" -f (Get-PsNeedText $found))
+  }
+  if ($all.Count -gt 1 -or -not $found.path) { foreach ($i in $all) { Say ("    {0}{1}：{2}" -f $(if ($i.running) { "[开着] " } else { "" }), (Get-PsLabel $i), $i.path) } }
   Say ("转PS 动作：动作组「{0}」里的「{1}」（请确认 Photoshop 动作面板里有）" -f $ActionSet, $ActionName)
   return
 }
@@ -290,7 +417,7 @@ foreach ($zip in $zips) {
           # 以前的版本直接放在组文件夹里，这里也一起查，避免同一张图解压两遍
           $done = $false
           foreach ($dir in @($target, $groupDir)) {
-            if ((Test-Path -LiteralPath (Join-Path $dir $name)) -or (Test-Path -LiteralPath (Join-Path $dir ($base + ".psd")))) { $done = $true }
+            if ((Test-Path -LiteralPath (Join-Path $dir $name)) -or (Test-Psd (Join-Path $dir ($base + ".psd")))) { $done = $true }
           }
           if ($done) { $skipped++; continue }
           # 先解压成临时文件，大小对了再改成正式名字：解压到一半断电、磁盘满，不会留下半张图被当成「已经解压过」
@@ -381,9 +508,10 @@ $gaveUp = @()
 foreach ($e in @(Read-Pending)) {
   if ($seen.ContainsKey($e.Path) -or $again.ContainsKey($e.Path)) { continue }
   if (-not (Test-Path -LiteralPath $e.Path)) { continue }                          # 图片已经不在了
-  if (Test-Path -LiteralPath (Get-PsdPath $e.Path)) { continue }                    # 已经转好了
+  if (Test-Psd (Get-PsdPath $e.Path)) { continue }                                  # 已经转好了
   if (($nowTicks - $e.At) -gt ([TimeSpan]::FromDays(3)).Ticks) { continue }         # 三天前的不再管
-  if ($e.Tries -ge 2) { $gaveUp += $e.Path; continue }                              # 试过两次都没转成
+  if (Test-OddPsd $e.Path) { continue }                                             # 重转过还是查不过的，等人看
+  if ($e.Tries -ge 2) { Complete-AsidePsd @($e.Path); $gaveUp += $e.Path; continue }                              # 试过两次都没转成
   $seen[$e.Path] = $true
   $keep.Add($e)
 }
@@ -409,11 +537,23 @@ if ($todo.Count -eq 0) {
 } else {
   $quietJs = "false"
   if ($Quiet) { $quietJs = "true" }
+  # 用哪个 Photoshop
+  $ps = $Photoshop
+  if (-not $ps) { $ps = $env:ZHUANPS_PHOTOSHOP }
+  $found = $null
+  if (-not $ps) {
+    $found = Resolve-Photoshop
+    if ($found.need -and -not $Ask -and -not $NoPause) { $found = Read-PsPick $found }
+    $ps = $found.path
+  }
+  $info = $null; $wantMajor = 0
+  if ($ps) { $info = Get-PsInfo $ps; $wantMajor = $info.major }
   $jsx = @"
 #target photoshop
 app.bringToFront();
 (function () {
   var QUIET = $quietJs;
+  var WANT = $wantMajor;      // 选好的 Photoshop 的主版本号，0 = 不知道
   function note(path, text) {
     try { var m = new File(path); m.encoding = "UTF-8"; if (m.open("w")) { m.write(text); m.close(); } } catch (e1) {}
   }
@@ -421,6 +561,8 @@ app.bringToFront();
   note("$($startPath -replace '\\', '/')", "START");
   // 转完（或出错）时留一个记号，本地助手靠它知道 Photoshop 这边结束了
   function mark(text) { note("$($markPath -replace '\\', '/')", text); }
+  // 叫来的是另一个版本（装了两个、另一个正开着）：不转，免得用错动作
+  if (WANT && parseInt(app.version, 10) !== WANT) { mark("WRONG " + app.version); return; }
   // 插件触发时出错不弹框：插件里会显示原因、右下角会通知；弹框没人点掉的话，后面几批都开始不了
   function tell(text) { if (!QUIET) { alert(text); } }
   var list = new File("$($listPath -replace '\\', '/')");
@@ -440,6 +582,47 @@ app.bringToFront();
     files.push(f);
   }
   list.close();
+  // 动作面板里找动作：先找「默认动作 → 转PS」；动作组换了名字（别的版本、别的电脑）就用别的组里唯一同名的那个
+  function plain(t) { return String(t).toLowerCase().replace(/[\s\u3000]+/g, "").replace(/\u8f49/g, "\u8f6c"); }
+  function readActions() {
+    var c = charIDToTypeID, all = [];
+    for (var i = 1; i < 500; i++) {
+      var d, set = { name: "", actions: [] };
+      try { var q = new ActionReference(); q.putIndex(c("ASet"), i); d = executeActionGet(q); set.name = d.getString(c("Nm  ")); } catch (e3) { break; }
+      var n = 0;
+      try { n = d.getInteger(c("NmbC")); } catch (e4) {}
+      for (var j = 1; j <= n; j++) {
+        try { var q2 = new ActionReference(); q2.putIndex(c("Actn"), j); q2.putIndex(c("ASet"), i); set.actions.push(executeActionGet(q2).getString(c("Nm  "))); } catch (e5) {}
+      }
+      all.push(set);
+    }
+    return all;
+  }
+  var ACTION = "$ActionName", SET = "$ActionSet", note2 = "";
+  var sets = [];
+  try { sets = readActions(); } catch (e6) {}
+  if (sets.length && files.length) {
+    var same = [], hits = [], have = [];
+    for (var a = 0; a < sets.length; a++) {
+      have.push(sets[a].name + "\uff08" + sets[a].actions.slice(0, 8).join("\u3001") + "\uff09");
+      for (var b = 0; b < sets[a].actions.length; b++) {
+        if (plain(sets[a].actions[b]) !== plain(ACTION)) { continue; }
+        var hit = { set: sets[a].name, name: sets[a].actions[b] };
+        hits.push(hit);
+        if (hit.set === SET && hit.name === ACTION) { same = [hit]; break; }
+        if (plain(hit.set) === plain(SET) && !same.length) { same = [hit]; }
+      }
+      if (same.length && same[0].set === SET && same[0].name === ACTION) { break; }
+    }
+    if (!same.length && hits.length === 1) { same = hits; }
+    if (!same.length) {
+      var why = hits.length ? "有 " + hits.length + " 个动作组里都有「" + ACTION + "」，但没有一个叫「" + SET + "」，不知道用哪个" : "动作面板里没有「" + ACTION + "」这个动作";
+      mark("ERROR " + why + "。现在有：" + have.slice(0, 10).join("；"));
+      tell("转PS 出错：" + why + "。\n把用来转PS 的动作改名叫「" + ACTION + "」，放在动作组「" + SET + "」里，再试一次。");
+      return;
+    }
+    if (same[0].set !== SET || same[0].name !== ACTION) { SET = same[0].set; ACTION = same[0].name; note2 = "\nSET " + SET + " → " + ACTION; }
+  }
   if (!files.length) { mark("OK 0"); tell("没有需要转PS的新图片。"); return; }
   var o = new BatchOptions();
   o.destination = BatchDestinationType.SAVEANDCLOSE;   // 目标：存储并关闭
@@ -450,8 +633,8 @@ app.bringToFront();
   // 没人看着的时候：个别图片出错就记到文件里接着转下一张，不弹框停在那里
   if (QUIET) { try { o.errorFile = new File("$($errPath -replace '\\', '/')"); } catch (e2) {} }
   try {
-    app.batch(files, "$ActionName", "$ActionSet", o);
-    mark("OK " + files.length);
+    app.batch(files, ACTION, SET, o);
+    mark("OK " + files.length + note2);
     tell("转PS 完成：" + files.length + " 张图片。" + (missing ? "\n有 " + missing + " 张图片找不到，没有转。" : ""));
   } catch (e) {
     mark("ERROR " + e.message);
@@ -460,20 +643,33 @@ app.bringToFront();
 })();
 "@
   $jsxPath = Join-Path $tmp "zhengli_zhuanps.jsx"
-  Write-Utf8Bom $jsxPath $jsx
-  $ps = $Photoshop
-  if (-not $ps) { $ps = $env:ZHUANPS_PHOTOSHOP }
-  if (-not $ps) { $ps = Find-Photoshop }
+  # 中文都写成 \uXXXX：老版本（CS3）不管电脑是什么语言、认不认文件开头的编码记号，读到的都一样
+  $jsx = [regex]::Replace($jsx, '[^\x00-\x7F]', { param($m) '\u{0:x4}' -f [int][char]$m.Value })
+  [IO.File]::WriteAllText($jsxPath, $jsx, (New-Object System.Text.ASCIIEncoding))
   if (-not $ps) {
+    # 要人选：图片先留在清单里（不算试过），选好以后接着转。插件去问；双击 bat 的就在窗口里问（上面问过了没选）
     Write-Pending $keep
-    Say "没找到 Photoshop。请手动在 Photoshop 里：文件 → 脚本 → 浏览，选这个文件运行：$jsxPath"
+    if ($Ask) { $Ask.need = $found.need; $Ask.list = @(Convert-PsList $found.list); $Ask.text = Get-PsNeedText $found; $Ask.waiting = $todo.Count }
+    Say (Get-PsNeedText $found)
+    foreach ($i in $found.list) { Say ("    {0}：{1}" -f (Get-PsLabel $i), $i.path) }
+    Say ("{0} 张图片先留着，选好以后接着转。也可以自己在 Photoshop 里：文件 → 脚本 → 浏览，选这个文件运行：{1}" -f $todo.Count, $jsxPath)
   } else {
-    foreach ($e in $keep) { $e.Tries = [int]$e.Tries + 1 }
+    $fresh = @(Wait-FreshPsd $todo)
+    foreach ($e in $keep) { if ($fresh -notcontains $e.Path) { $e.Tries = [int]$e.Tries + 1 } }
     Write-Pending $keep
+    $redo = Move-BrokenPsd $todo $fresh
+    if ($redo) { Say ("有 {0} 张的 PSD 上次没存完（空的或者少一截），先挪开，重新转。" -f $redo) }
     foreach ($old in @($markPath, $errPath, $startPath, $howPath)) { try { if (Test-Path -LiteralPath $old) { Remove-Item -LiteralPath $old -Force } } catch {} }
     $tip = "（Photoshop 里完成后会弹出提示）"
     if ($Quiet) { $tip = "" }
     Say ("正在用 Photoshop 转PS：{0} 张新图片…{1}" -f $todo.Count, $tip)
+    Say ("  用的是 {0}（{1}）" -f (Get-PsLabel $info), $info.folder)
+    # 选好的没开，却开着另一个：两个版本的 Photoshop 平常不能同时开，多半叫不动。照样试，没动静就早点说，不干等
+    $open = @(Find-PhotoshopAll)
+    $otherOpen = @($open | Where-Object { $_.running -and $_.path -ne $info.path }) | Select-Object -First 1
+    if ($otherOpen -and @($open | Where-Object { $_.running -and $_.path -eq $info.path }).Count) { $otherOpen = $null }
+    if ($otherOpen) { $IdleSeconds = [Math]::Min($IdleSeconds, 100) }
+    $asAdmin = ($script:PsHidden -or (Test-PsAdmin $info.path))
     # 叫 Photoshop 开始：由 start_zhuanps.ps1 在后台做，Photoshop 不会问要不要运行脚本（为什么、用不了时怎么办，见那个文件开头）
     # 后台那个窗口跑不起来时，还是像以前那样打开脚本文件
     function Open-JsxFile {
@@ -491,8 +687,9 @@ app.bringToFront();
     try {
       $arg = @("-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ('"{0}"' -f (Join-Path $PSScriptRoot "start_zhuanps.ps1")))
       $arg += @("-Jsx", ('"{0}"' -f $jsxPath), "-Photoshop", ('"{0}"' -f $ps), "-StartPath", ('"{0}"' -f $startPath), "-MarkPath", ('"{0}"' -f $markPath), "-HowPath", ('"{0}"' -f $howPath))
-      $ids = @(Get-PsProgIds $ps) -join ","
+      $ids = @(Get-PsProgIds $info ($open.Count -le 1)) -join ","
       if ($ids) { $arg += @("-ProgIds", $ids) }
+      if ($wantMajor) { $arg += @("-Major", $wantMajor) }
       $how = @{ FilePath = (Get-Process -Id $PID).Path; ArgumentList = $arg; WorkingDirectory = $tmp; PassThru = $true }
       if ($env:OS -eq "Windows_NT") { $how.WindowStyle = "Hidden" }
       $starter = Start-Process @how
@@ -518,7 +715,7 @@ app.bringToFront();
         }
         if (Test-StarterLost) { $starter = $null; Open-JsxFile }
         $done = 0
-        foreach ($p in $todo) { if (Test-Path -LiteralPath (Get-PsdPath $p)) { $done++ } }
+        foreach ($p in $todo) { if (Test-Psd (Get-PsdPath $p)) { $done++ } }
         if ($done -ne $last) {
           $last = $done; $lastChange = Get-Date; $lastBeat = Get-Date
           Step ("转PS 进度：{0}/{1} 张" -f $done, $total)
@@ -535,27 +732,57 @@ app.bringToFront();
         if (((Get-Date) - $lastChange).TotalSeconds -ge $IdleSeconds) { $outcome = "idle"; break }
       }
       # 转好的从「还没转好」的清单里去掉；没转好的留着，下次整理时再试
+      Complete-AsidePsd $todo
       $left = New-Object System.Collections.Generic.List[object]
-      foreach ($e in $keep) { if (-not (Test-Path -LiteralPath (Get-PsdPath $e.Path))) { $left.Add($e) } }
-      $done = $total - $left.Count
-      if ($outcome -eq "mark" -and $markText -like "ERROR*") {
+      $odd = New-Object System.Collections.Generic.List[string]
+      foreach ($e in $keep) {
+        if (Test-Psd (Get-PsdPath $e.Path)) { continue }
+        # Photoshop 这次真的转完了，才说得上「重转过还是这样」
+        if ($outcome -eq "mark" -and $markText -notlike "WRONG*" -and (Test-OddPsd $e.Path)) { $odd.Add($e.Path) } else { $left.Add($e) }
+      }
+      $done = $total - $left.Count - $odd.Count
+      if ($done) { try { [IO.File]::WriteAllText((Get-StateFile "psd_beside.txt"), "1") } catch {} }
+      $why = ""
+      if ($left.Count) { $why = Get-PsReason; $disk = Get-DiskNote $left[0].Path }
+      $used = [regex]::Match($markText, '\nSET (.+)')
+      if ($used.Success) { Say ("  动作组「{0}」里没有「{1}」，用的是：{2}" -f $ActionSet, $ActionName, $used.Groups[1].Value.Trim()) }
+      # Photoshop 根本没开始转：不算试过一次，下次接着来
+      $began = (Test-Path -LiteralPath $startPath) -and $markText -notlike "WRONG*"
+      if (-not $began -and $done -eq 0) { foreach ($e in $left) { $e.Tries = [Math]::Max(0, [int]$e.Tries - 1) } }
+      if ($left.Count -and $done -eq 0 -and ($markText -like "WRONG*" -or (-not $began -and $otherOpen))) {
+        Write-Pending $left
+        $which = "另一个版本"
+        if ($otherOpen) { $which = Get-PsLabel $otherOpen }
+        Say ("Photoshop 转PS 出错：开着的是 {0}，选好的是 {1}，两个不能同时开。先把开着的那个存好关掉，再试一次；想换用哪个，点「⋯」里的「转PS 用哪个 Photoshop」" -f $which, (Get-PsLabel $info))
+      } elseif ($left.Count -and -not $began -and $done -eq 0 -and $asAdmin) {
+        Write-Pending $left
+        Say "Photoshop 转PS 出错：Photoshop 是用管理员身份运行的，插件叫不动它。先关掉它；右键它的图标，点「属性」里的「兼容性」，去掉「以管理员身份运行此程序」，再试一次"
+      } elseif ($outcome -eq "mark" -and $markText -like "ERROR*") {
         Write-Pending $left
         Say ("Photoshop 转PS 出错：{0}（转好 {1}/{2} 张）。" -f ($markText -replace '^ERROR\s*', ''), $done, $total)
       } elseif ($left.Count -eq 0) {
         Write-Pending @()
-        Say ("转PS 完成：{0} 张。" -f $total)
+        if ($done) { Say ("转PS 完成：{0} 张。" -f $done) }
+      } elseif ($outcome -eq "mark" -and $done -eq 0 -and ($why -or $markText -eq "OK 0" -or (Test-PsdBeside $todo))) {
+        # Photoshop 说转完了，但一张 PSD 都没有。以前是存在图片旁边的，或者它记下了出错原因：就是没转成
+        Write-Pending $left
+        $half = @($left | Where-Object { Test-BrokenPsd $_.Path }).Count
+        if (-not $why) { $why = $(if ($half -eq $left.Count) { "PSD 只存了一半" } elseif ($half) { "有 $half 张 PSD 只存了一半，别的没有 PSD" } else { "图片旁边一张 PSD 都没有" }) }
+        Say ("Photoshop 转PS 出错：它说转完了，其实 {0} 张都没转成，{1}{2}（转好 0/{3} 张）。" -f $left.Count, $why, $disk, $total)
       } elseif ($outcome -eq "mark" -and $done -eq 0) {
-        # Photoshop 说转完了，但图片旁边一个 PSD 都没有：多半是动作把 PSD 存到了别的地方，不当成失败
+        # 从来没见过这台电脑把 PSD 存在图片旁边，也没有出错原因：多半是动作把 PSD 存到了别的地方，不当成失败
         $elsewhere = $true
         Write-Pending @()
         Say ("Photoshop 转完了 {0} 张（没在图片旁边看到 PSD，可能存到了别的地方）。" -f $total)
       } elseif ($outcome -eq "mark") {
         Write-Pending $left
         Say ("转PS 完成：{0} 张；另有 {1} 张没转成，下次整理时会自动再试一次。" -f $done, $left.Count)
+        if ($why -or $disk) { Say ("Photoshop 记下的原因：{0}{1}" -f $why, $disk).Replace("：，", "：") }
       } else {
         Write-Pending $left
         Say ("Photoshop 已经 {0} 秒没有转出新的 PSD（转好 {1}/{2} 张）。可能 Photoshop 没打开，或者在等你点提示框。没转好的下次整理时会自动再试。" -f $IdleSeconds, $done, $total)
       }
+      if ($odd.Count) { Say ("有 {0} 张 PSD 重转过一次，查着还是像没存完：{1}。没有删，也不再自动转，请在 Photoshop 里打开看一眼。" -f $odd.Count, ((@($odd | Select-Object -First 3 | ForEach-Object { Split-Path -Leaf (Get-PsdPath $_) }) -join "、") + $(if ($odd.Count -gt 3) { " 等" }))) }
     }
   }
 }
@@ -566,8 +793,9 @@ if ($Report) {
     if (@($results | Where-Object { $_.folder -eq $dir }).Count -eq 0) { $results.Add(@{ zip = ""; folder = $dir; opened = $true; images = 0; bad = 0; why = "" }) }
   }
   foreach ($r in $results) {
-    $r.left = @(Get-Unconverted $r.folder).Count
-    if ($elsewhere) { $r.left = 0 }
+    $not = @(Get-Unconverted $r.folder)
+    $r.left = $not.Count; $r.odd = @($not | Where-Object { Test-OddPsd $_ }).Count      # odd：里面有几张是重转过还查不过、等人看的
+    if ($elsewhere) { $r.left = 0; $r.odd = 0 }
     & $Report $r
   }
 }

@@ -42,7 +42,7 @@ async function notePlanList(read, { now = false } = {}) {
     byDay.get(day).push(p);
   }
   if (!byDay.size) return { ok: false, text: "没有识别到网页上的日期" };
-  const at = Date.now();
+  const at = Date.now(), seen = { news: [], since: 0 };
   await withPlanLists(all => {
     for (const [day, list] of byDay) {
       const L = all[day] ||= { plans: {} };
@@ -52,14 +52,45 @@ async function notePlanList(read, { now = false } = {}) {
       for (const p of list) {
         const old = L.plans[p.id], names = old?.names || [];
         // 计划改过名：以前的名字也留着，照旧名字下载的文件夹还认得出
-        L.plans[p.id] = { ...old, title: p.title, names: old && old.title !== p.title ? [...new Set([...names, old.title])] : names, code: p.code || "", group: p.group || "", qty: num(p.qty), print: p.printState || "", download: p.downloadState || "", first: old?.first || at, seen: at };
+        L.plans[p.id] = { ...old, title: p.title, names: old && old.title !== p.title ? [...new Set([...names, old.title])] : names, code: p.code || "", group: p.group || "", qty: num(p.qty), orders: num(p.orders), print: p.printState || "", download: p.downloadState || "", first: old?.first || at, seen: at };
       }
+      if (now) planNews(L, list, at, seen);
     }
   });
   await planListFromLedger([...byDay.keys()]);
+  const grown = await planGrown([...byDay.keys()]);
   let last = { ok: true };
   for (const day of byDay.keys()) { const r = await writePlanList(day, now); if (!r.ok) last = r; }
-  return last;
+  return { ...last, ...seen, grown };
+}
+
+// 同一天、同一组后来又多出来的计划（八组先出 8 到 28，过一阵又出 38 到 68）：你再点统计时，说出比上次统计多了哪些，半小时内一直写着。
+// 上次统计以后才算：这一天第一次统计不说。只搜了一部分的（搜了某个组）不算统计过全部
+const PLAN_NEWS_MS = 30 * 60000;
+function planNews(L, list, at, out) {
+  if ((L.filters || []).length) return;
+  const last = L.counted;
+  if (last) {
+    const fresh = list.filter(p => !last.ids.includes(p.id)).map(p => p.id);
+    if (fresh.length) { const keep = L.news && at - L.news.at < PLAN_NEWS_MS ? L.news : { ids: [], since: last.at }; L.news = { at, since: keep.since, ids: [...new Set([...keep.ids, ...fresh])] }; }
+  }
+  L.counted = { at, ids: [...new Set([...(last?.ids || []), ...list.map(p => p.id)])] };
+  if (L.news && at - L.news.at < PLAN_NEWS_MS) { out.news.push(...list.filter(p => L.news.ids.includes(p.id)).map(p => ({ id: p.id, group: p.group, number: p.number, title: p.title, qty: p.qty }))); out.since ||= L.news.since; }
+}
+
+// 下载过的计划，网页上的件数后来又变多了：包里没有后加的，要你自己看。只提醒，不重新下载、不重新打印
+async function planGrown(days) {
+  const grown = [], tell = [];
+  await withPlanLists(all => {
+    for (const day of days) for (const [id, p] of Object.entries(all[day]?.plans || {})) {
+      if (!Number.isFinite(p.gotQty) || !Number.isFinite(p.qty) || p.qty <= p.gotQty || p.seen !== all[day].at) continue;
+      const g = { id, title: p.title, from: p.gotQty, to: p.qty };
+      grown.push(g);
+      if (p.grownTold !== p.qty) { p.grownTold = p.qty; tell.push(g); }
+    }
+  });
+  if (tell.length) await groupWatchNotify("planGrown", `${tell.length} 个下载过的计划又加了件数`, tell.map(g => `${shortName(g.title)}：下载时 ${g.from} 件，现在 ${g.to} 件`));
+  return grown;
 }
 
 // 插件自己下过的计划：压缩包名、解压到哪、没下成的原因，一起记进清单。压缩包名末尾有随机数，靠它能认准是哪天的哪个计划
@@ -75,6 +106,9 @@ async function planListFromLedger(days) {
       if (["got", "psd", "done", "bad"].includes(e.stage)) {
         if (e.path) p.packs = add(p.packs, zipBase(e.path)); else if (e.fileName && e.stage !== "bad") p.packs = add(p.packs, zipBase(e.fileName));
       }
+      // 下载时是多少件：每下到一个新的包重新记
+      const packs = (p.packs || []).length ? p.packs.join("|") : "";
+      if (packs && p.gotPacks !== packs) { p.gotPacks = packs; p.gotQty = Number.isFinite(p.qty) ? p.qty : null; p.gotOrders = Number.isFinite(p.orders) ? p.orders : null; }
       p.folders = add(p.folders, e.folder);
       p.trouble = e.stage === "bad" ? `${lostNoun(e)}：${e.reason || ""}` : "";
       p.busy = LEDGER_ACTIVE.includes(e.stage);

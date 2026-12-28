@@ -4,7 +4,7 @@ const lostDay = e => { const m = String(e.date || "").match(/^\d{4}-(\d{2})-(\d{
 const lostNoun = e => ({ psd: "没转成 PSD", unzip: "没整理好", zhuanps: "没整理好" })[e.kind] || "没下成";
 const lostList = ledger => Object.values(ledger || {}).filter(e => e.stage === "bad").sort((a, b) => (a.badAt || 0) - (b.badAt || 0));
 // 正在自动再试的：不算出错，但要看得到
-const lostTrying = ledger => Object.values(ledger || {}).filter(e => e.stage === "psd" || e.stage === "retry" && e.reason);
+const lostTrying = ledger => Object.values(ledger || {}).filter(e => e.stage === "psd" && !e.waitPs || e.stage === "retry" && e.reason);      // 等你选 Photoshop 的，另有框写着（ps_pick.js）
 // “2 个计划没下成，1 个没转成 PSD”
 function lostTitle(list) {
   const counts = new Map();

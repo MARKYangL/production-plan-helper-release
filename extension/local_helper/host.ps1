@@ -34,6 +34,14 @@ if ($msg.type -like "tool-*") {
   } catch { Send-Msg @{ type = "done"; ok = $false; status = "error"; text = $_.Exception.Message } }
   exit
 }
+# 转PS 用哪个 Photoshop：列出来 / 记住选的 / 自己找（find_photoshop.ps1）
+if ($msg.type -like "ps-*") {
+  try {
+    $r = @(& (Join-Path $PSScriptRoot "find_photoshop.ps1") -Action ([string]$msg.type).Substring(3) -Path ([string]$msg.path)) | Select-Object -Last 1
+    Send-Msg @{ type = "done"; ok = $true; status = [string]$r.status; text = [string]$r.text; need = [string]$r.need; path = [string]$r.path; list = @($r.list | Where-Object { $_ }) }
+  } catch { Send-Msg @{ type = "done"; ok = $false; status = "error"; text = $_.Exception.Message } }
+  exit
+}
 # 自动更新的日志（和插件自己的那份一起导出）
 if ($msg.type -eq "update-log") {
   $t = ""
@@ -110,11 +118,12 @@ if ($msg.type -eq "run") {
   # 每个压缩包弄成什么样（插件按计划记账用）
   $plans = New-Object System.Collections.Generic.List[object]
   $report = { param($r) $plans.Add($r) }
+  $ask = @{}
   $dl = ""
   if ($msg.downloads) { $dl = [string]$msg.downloads }
   try {
-    $null = & (Join-Path $PSScriptRoot "zhengli_zhuanps.ps1") -NoPause -Out $sink -Progress $prog -Downloads $dl -Check:([bool]$msg.check) -Quiet:([bool]$msg.quiet) -Wait:([bool]$msg.wait) -DatesJson ([string]$msg.dates) -ExpectJson ([string]$msg.expect) -FoldersJson ([string]$msg.folders) -AgainJson ([string]$msg.again) -Report $report
-    Send-Msg @{ type = "done"; ok = $true; text = ($lines -join "`n"); plans = $plans.ToArray() }
+    $null = & (Join-Path $PSScriptRoot "zhengli_zhuanps.ps1") -NoPause -Out $sink -Progress $prog -Downloads $dl -Check:([bool]$msg.check) -Quiet:([bool]$msg.quiet) -Wait:([bool]$msg.wait) -DatesJson ([string]$msg.dates) -ExpectJson ([string]$msg.expect) -FoldersJson ([string]$msg.folders) -AgainJson ([string]$msg.again) -Report $report -Ask $ask
+    Send-Msg @{ type = "done"; ok = $true; text = ($lines -join "`n"); plans = $plans.ToArray(); needPs = $ask }
   } catch {
     Send-Msg @{ type = "done"; ok = $false; text = (($lines -join "`n") + "`n出错：" + $_.Exception.Message) }
   }

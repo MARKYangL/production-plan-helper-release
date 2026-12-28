@@ -3,6 +3,7 @@
 //   2. 有新版：浏览器把安装包下载好，交给本地助手（local_helper/update.ps1）检查、存好
 //   3. 等插件空闲（没有在打印、下载、整理转PS；盯新计划就趁两次检查之间），本地助手换文件，插件重新加载自己
 //   4. 新版跑起来后向本地助手报到；一直没报到，本地助手会把旧版换回来
+//   先给一台试：发布时写着「先试」的新版，只有在「⋯」里点过「这台先试新版」的电脑马上换，别的电脑晚一天自己换；手动点「检查更新」不用等
 // 每一步都有时限，到点就停下、记进日志，10 分钟后自己再试。
 const UPDATE_KEY = "autoUpdate";          // { status, text, version, checkedAt, okAt, step, stepAt, staged, unclean, pending: { from, to } }
 const UPDATE_LOG_KEY = "updateLog";
@@ -179,6 +180,29 @@ async function remoteVersion() {
     return {};
   }
 }
+// 这个新版现在轮到这台电脑了吗：rollout.json 写着哪个版本、几点发布、是不是所有电脑都给。返回 "" 或要等的原因
+const TRY_FIRST_HOURS = 24;
+async function rolloutHold(version, st) {
+  if ((await chrome.storage.local.get("firstPc")).firstPc) return "";
+  const stop = new AbortController();
+  let r;
+  try {
+    const res = await within(UPDATE_LIMITS.version, fetch(`${UPDATE_URL}/rollout.json`, { cache: "no-store", signal: stop.signal }), "看新版给不给这台");
+    if (res.status === 404) return "";
+    r = res.ok ? await within(UPDATE_LIMITS.version, res.json(), "看新版给不给这台") : null;
+  } catch (e) { stop.abort(); updateLog(e.message); }
+  // 读到的还是上一版的（网站有几分钟缓存）：先等等，最多一小时。根本没读到：不知道是不是只给一台，按晚一天算。都不会一直卡着
+  if (!r || r.version !== version) {
+    const since = st.holdFor === version && st.holdAt ? st.holdAt : Date.now();
+    await saveUpdateState({ holdFor: version, holdAt: since });
+    return Date.now() - since < (r ? 1 : TRY_FIRST_HOURS) * 3600000 ? `新版 ${version} 出来了，还没看到这台能不能换，过一会儿再看。` : "";
+  }
+  const at = Date.parse(r.at);
+  if (r.all !== false || !Number.isFinite(at) || Date.now() - at >= TRY_FIRST_HOURS * 3600000) return "";
+  const t = new Date(at + TRY_FIRST_HOURS * 3600000);
+  return `新版 ${version} 正在一台电脑上先试，这台 ${t.getMonth() + 1}月${t.getDate()}日 ${t.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })} 以后自己换上。现在就要的话，点「检查更新」。`;
+}
+
 // 把安装包下载好，交给本地助手（它不用自己上网）。没下成返回 ""，本地助手会自己去下
 async function remotePackage(version) {
   const stop = new AbortController();
@@ -226,6 +250,7 @@ async function runUpdate(manual) {
   if (!st.unclean && remote.version) {
     if (compareVersion(remote.version, running) <= 0) return await reportUpdate("latest", `已经是最新版 ${running}。`, { version: running });
     if (!manual && st.status === "bad" && st.version === remote.version) return await reportUpdate("bad", st.text, { version: st.version });
+    if (!manual) { const hold = await rolloutHold(remote.version, st); if (hold) return await reportUpdate("held", hold, { version: remote.version, staged: "" }); }
   }
   let zip = "";
   if (remote.version && compareVersion(remote.version, running) > 0 && st.staged !== remote.version) { await setStep(`正在下载新版 ${remote.version}…`); zip = await remotePackage(remote.version); }
@@ -233,6 +258,8 @@ async function runUpdate(manual) {
   const r = await askUpdater({ type: "update-check", running, force: manual, version: remote.version || "", zip }, UPDATE_LIMITS.check);
   if (!UPDATE_FAILED.includes(r.status)) await saveUpdateState({ unclean: false });
   if (r.status !== "ready" && r.status !== "reload") return await reportUpdate(r.status || "error", r.text || "检查更新没有结果。", { version: r.version || "", staged: "" });
+  // 刚才浏览器没连上 GitHub，新版是本地助手自己找到的：一样要看轮到这台没有
+  if (r.status === "ready" && !manual && r.version !== remote.version) { const hold = await rolloutHold(r.version, await readUpdateState()); if (hold) return await reportUpdate("held", hold, { version: r.version, staged: "" }); }
   if (!await within(UPDATE_LIMITS.disk, sameFolder(r.probe), "核对插件文件夹")) return await reportUpdate("folder", "插件文件夹换过位置，自动更新找不到它。打开插件，点上面的「安装助手」，照着双击一次就好。");
   await saveUpdateState({ staged: r.version });
   return await swapVersion(r, manual);

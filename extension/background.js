@@ -1,5 +1,5 @@
 // 共用：displayRange（plan_reader.js）、Excel 生成（xlsx.js）；自动更新（updater.js）；另外两个工具（tools_bg.js）；每个计划走到哪一步、没下成的再试（ledger.js，文字在 lost.js）；给排版工具查漏用的当天清单（plan_list.js）
-importScripts("plan_reader.js", "xlsx.js", "updater.js", "lost.js", "ledger.js", "plan_list.js", "tools_bg.js");
+importScripts("plan_reader.js", "xlsx.js", "updater.js", "lost.js", "ledger.js", "plan_list.js", "tools_bg.js", "ps_pick_bg.js");
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const DOWNLOAD_STATE_KEY = "planDownloadState";
 const LOG_PATH = "/orders/mutidownloadlog?ref=addtabs";
@@ -271,9 +271,15 @@ let NO_RECORD_SECONDS = 90;
 let RECHECK_SECONDS = 20;
 const PACKING_EXTRA_MINUTES = 20;
 const MAX_WAIT_MINUTES = 90;
+const SILENT_CLICKS = 4;            // 点了「下载」、打包记录里却一直没有它：最多点这么多次（大约 10 分钟），再点只会在网站上多打包
 let planDownloadStop = false;
 const shortName = title => String(title || "").replace(/^【[^】]*】\s*/, "");
-function waitingText(waiting, done, startedAt) {
+function waitingText(all, silent, done, startedAt) {
+  const waiting = all.filter(p => !silent.has(p.id)), quiet = all.filter(p => silent.has(p.id));
+  if (quiet.length) {
+    const text = `${quiet.length} 个计划点了「下载」，打包记录里还没有它，过一会儿再点一次：${quiet.map(p => `${shortName(p.title)}（点了 ${silent.get(p.id)} 次）`).join("、")}。`;
+    return waiting.length ? `${waitingText(waiting, new Map(), done, startedAt)}\n${text}` : `${done ? `已有 ${done} 个计划打包好并开始下载。` : ""}${text}`;
+  }
   const mins = Math.floor((Date.now() - startedAt) / 60000);
   return `${done ? `已有 ${done} 个计划打包好并开始下载。` : ""}${waiting.length} 个计划稿件还在制作（网站提示“未生成”），插件每分钟自动再试，好了马上下载（已等 ${mins} 分钟，最多等 ${MAX_WAIT_MINUTES} 分钟）：${waiting.map(p => shortName(p.title)).join("、")}。\n请别关计划页面，也别在那一页换日期。`;
 }
@@ -403,7 +409,7 @@ async function runPlanDownloadBatch(message) {
     triedIds.delete(assigned.get(p.id));        // 要再来一次的，同一条打包记录也得能再点
     plans.splice(0, plans.length, ...plans.filter(q => q.id !== p.id));
     waiting = waiting.filter(q => q.id !== p.id); recheck = recheck.filter(q => q.id !== p.id);
-    for (const m of [assigned, matchedBy, clickedAt, packTries, base, clicks, only, oldSeen]) m.delete(p.id);
+    for (const m of [assigned, matchedBy, clickedAt, packTries, base, clicks, only, oldSeen, silent, strange]) m.delete(p.id);
     for (const s of [resubmitted, recheckedOnce, repacked, packedAgain]) s.delete(p.id);
   };
   const giveUp = async (list, reason, extra) => {
@@ -456,6 +462,8 @@ async function runPlanDownloadBatch(message) {
   // 哪个打包完成就马上点它的“下载”，不用等全部打包完
   const downloadAction = { clicked: [], missing: [] };
   const triedIds = new Set();
+  // 点了没有记录的：点过几次；打包记录里有同名的、但类型或来源和以前写的不一样的：写的是什么
+  const silent = new Map(), strange = new Map();
   const downloadReady = async () => {
     const fresh = matched.map(item => item.row.id).filter(id => !triedIds.has(id));
     if (!fresh.length) return;
@@ -527,7 +535,7 @@ async function runPlanDownloadBatch(message) {
     const active = plans.filter(p => !waitingIds.has(p.id));
     if (waiting.length && !recheck.length && !needPoll && matched.length === active.length) {
       // 只剩“还在制作”的计划：不用刷新打包记录，隔 20 秒保持后台不睡着
-      await setPlanDownloadState(waitingText(waiting, matched.length, startedAt), { waiting: waiting.length });
+      await setPlanDownloadState(waitingText(waiting, silent, matched.length, startedAt), { waiting: waiting.length });
       await chrome.runtime.getPlatformInfo();
       await wait(Math.min(20000, Math.max(1000, nextRetry - Date.now())));
       continue;
@@ -549,9 +557,13 @@ async function runPlanDownloadBatch(message) {
       const key = ledgerKey(date, plan.id);
       const taken = new Set([...[...assigned].filter(([id]) => id !== plan.id).map(([, row]) => row), ...Object.values(book).filter(e => e.key !== key && e.sure && e.rowId).map(e => String(e.rowId))]);
       const { row, unsure: mixed } = pickRow(plan, currentRows, taken);
+      if (!row && !mixed && base.has(plan.id)) {
+        const other = newestMatch(plan, snapshot.rows.filter(r => !currentRows.includes(r) && Number(r.id) > base.get(plan.id).top));
+        if (other) strange.set(plan.id, `${other.type || "空"}、${other.origin || "空"}`);
+      }
       if (mixed) { hasRecord.add(plan.id); unsure.push(plan); continue; }
       if (!row) { if (assigned.has(plan.id)) hasRecord.add(plan.id); continue; }
-      hasRecord.add(plan.id);
+      hasRecord.add(plan.id); silent.delete(plan.id);
       if (!row.id) continue;          // 正在打包，还没有「下载」按钮
       if (row.status.includes("打包失败")) { failedRows.add(row.id); assigned.delete(plan.id); again.push(plan); continue; }
       if (assigned.get(plan.id) !== row.id) { assigned.set(plan.id, row.id); await setEntry(key, { rowId: row.id, sure: true }); }
@@ -576,13 +588,18 @@ async function runPlanDownloadBatch(message) {
     await giveUp(active.filter(p => plans.includes(p) && !hasRecord.has(p.id) && oldSeen.has(p.id) && Date.now() - (clickedAt.get(p.id) || Date.now()) > NO_RECORD_SECONDS * 1000), p => `只找到 ${Number(oldSeen.get(p.id).slice(4, 6))}.${Number(oldSeen.get(p.id).slice(6))} 打包的同名旧文件，没有下（电脑日期不对也会这样）`, { clicked: false, rowId: null, watchAgain: false });
     // 点了但 90 秒还一条新记录都没有：多半是网站后来才提示“未生成”，放回等待名单再试。
     // 已经有记录、还在“打包中”的不算（打包慢而已，再点会重复打包）
+    // 点了几次都没有，就不再点了：每点一次网站可能都在打包，一直点下去没有尽头
     for (const plan of active) {
       if (!resubmitted.has(plan.id) || hasRecord.has(plan.id)) continue;
-      if (Date.now() - (clickedAt.get(plan.id) || Date.now()) > NO_RECORD_SECONDS * 1000 && !waiting.includes(plan) && !recheck.includes(plan) && plans.includes(plan)) { waiting.push(plan); clickedAt.delete(plan.id); }
+      if (Date.now() - (clickedAt.get(plan.id) || Date.now()) > NO_RECORD_SECONDS * 1000 && !waiting.includes(plan) && !recheck.includes(plan) && plans.includes(plan)) {
+        const n = (clicks.get(plan.id) || []).length;
+        if (n >= SILENT_CLICKS || strange.has(plan.id)) await giveUp([plan], strange.has(plan.id) ? `打包记录里有同名的，但「类型、来源」写的是「${strange.get(plan.id)}」，和以前不一样，没有下。可能网站改过这个页面，要改插件` : `点了 ${n} 次「下载」，打包记录里一直没有它。到「打包记录」看看有没有，再点「再试一次」`, { clicked: false, rowId: null, watchAgain: false });
+        else { waiting.push(plan); clickedAt.delete(plan.id); silent.set(plan.id, n); }
+      }
     }
     await downloadReady();
     const resolved = matched.length, total = plans.length + lost.length;
-    await setPlanDownloadState(waiting.length ? waitingText(waiting, matched.length, startedAt) : `打包进度：已找到 ${resolved}/${total} 个计划记录，${matched.length} 个已完成并开始下载。${lost.length ? `\n${lost.length} 个没下成：${lost.map(p => `${shortName(p.title)}（${p.reason}）`).join("、")}` : ""}`, { waiting: waiting.length, error: !!lost.length });
+    await setPlanDownloadState(waiting.length ? waitingText(waiting, silent, matched.length, startedAt) : `打包进度：已找到 ${resolved}/${total} 个计划记录，${matched.length} 个已完成并开始下载。${lost.length ? `\n${lost.length} 个没下成：${lost.map(p => `${shortName(p.title)}（${p.reason}）`).join("、")}` : ""}`, { waiting: waiting.length, error: !!lost.length });
     if (resolved === plans.length && matched.every(m => triedIds.has(m.row.id))) break;
     if (resolved < active.length) needPoll = true;
     await wait(4000);
@@ -810,7 +827,9 @@ const GROUP_WATCH_MAX_HOURS = 8;
 let watchTicking = false;
 
 // 在网页里运行：刷新计划列表并读取。别的日期的页面不刷新。
+// 点了搜索、列表却没换成新的（断网、登录过期）：返回 { stale }，不能把旧列表当成“没有新的”。
 function refreshPlanList(date) {
+  if (/\/login\b/i.test(location.pathname)) return { stale: true, login: true, plans: [] };
   if (!/produceplans/i.test(location.pathname) || /plandetail|manuscript/i.test(location.pathname)) return null;
   if (typeof collectPlanData !== "function") return null;
   const readDate = () => (document.querySelector(".datetitle")?.innerText || "").match(/\d{4}-\d{2}-\d{2}/)?.[0]
@@ -820,13 +839,35 @@ function refreshPlanList(date) {
     if (date && shown && shown !== date) return { date: shown, plans: [], wrongDate: true };
     const search = document.querySelector("#common_search");
     if (search) {
-      document.querySelectorAll(".plan-item").forEach(c => c.setAttribute("data-hy-old", "1"));
+      const cards = [...document.querySelectorAll(".plan-item")];
+      cards.forEach(c => c.setAttribute("data-hy-old", "1"));
+      // 一个计划都没有的页面没有旧卡片可看：看点了以后网页有没有向网站要过东西
+      let asked = 0, bad = 0, eye = null;
+      try {
+        eye = new PerformanceObserver(l => l.getEntries().forEach(e => { if (new URL(e.name).origin !== location.origin) return; asked++; if (e.responseStatus === 0 || e.responseStatus >= 400) bad++; }));
+        eye.observe({ type: "resource" });
+      } catch (_) { eye = null; }
       search.click();
-      for (let t = 0; t < 40; t++) {
+      const old = () => document.querySelector(".plan-item[data-hy-old]");
+      // 按时间算，不按次数算：这一页藏在后面时，浏览器会让它的定时器一分钟才走一次
+      for (const at = Date.now(); Date.now() - at < 20000;) {
         await new Promise(r => setTimeout(r, 250));
-        if (t >= 3 && !document.querySelector(".plan-item[data-hy-old]")) break;
+        if (Date.now() - at >= 900 && !old() && (cards.length || !eye || asked)) break;
       }
       await new Promise(r => setTimeout(r, 400));
+      eye?.disconnect();
+      const now = document.querySelectorAll(".plan-item").length;
+      if (old() || !now && eye && asked <= bad) {
+        // 没刷新成：问一下网站，分清是登录过期还是网络不通
+        let login = false, offline = false;
+        try {
+          const r = await fetch(location.href, { credentials: "same-origin", cache: "no-store" });
+          const page = await r.text();
+          login = /\/login\b/i.test(new URL(r.url).pathname) || r.status === 401 || !page.includes("common_search") && /请.{0,6}登录|index\/login/.test(page);
+        } catch (_) { offline = true; }
+        // 网站好好地回了话、登录也还在，只是网页没换卡片：内容没变，照常看
+        if (login || offline || !eye || asked <= bad) return { date: shown, plans: [], stale: true, login, offline };
+      }
     }
     const r = collectPlanData();
     return r ? { ...r, groups: undefined } : { date: readDate(), plans: [], visible: true };
@@ -876,6 +917,14 @@ async function groupWatchTick() {
     if (Date.now() - w.startedAt > GROUP_WATCH_MAX_HOURS * 3600 * 1000) { await stopGroupWatch(`已经盯了 ${GROUP_WATCH_MAX_HOURS} 小时，自动停止。需要的话再点“盯新计划”。`, true); return; }
     let tab = null; try { tab = await chrome.tabs.get(w.tabId); } catch (_) {}
     if (!tab || !isCompanyUrl(tab.url)) { await stopGroupWatch("计划页面关掉了，盯新计划已停止。", true); return; }
+    // 这一分钟没看成：一直写着；连着几分钟都看不成就弹一次通知，看成了再重新算
+    const missed = async (why, minutes) => {
+      const cur = (await chrome.storage.local.get(GROUP_WATCH_KEY))[GROUP_WATCH_KEY] || w;
+      const since = cur.missedSince || Date.now(), tell = !cur.missedTold && Date.now() - since >= minutes * 60000 - 5000;
+      const from = new Date(since).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+      await save({ note: `${why}（${from} 起没看到新计划）`, missedSince: since, missedTold: cur.missedTold || tell });
+      if (tell) await groupWatchNotify("groupWatchMissed", "盯新计划现在看不到新计划", [why]);
+    };
     if (printSession?.active) { await save({ note: "正在批量“继续打印”，等它点完再检查（不打断打印）。" }); return; }
     if (planDownloadRunning && !(currentBatch && currentBatch.tabId === w.tabId && currentBatch.date === w.date)) { await save({ note: currentBatch ? "正在进行别的下载，等它结束再检查。" : "上一批下载正在收尾，下一分钟再检查。" }); return; }
     let results;
@@ -884,17 +933,23 @@ async function groupWatchTick() {
         await chrome.scripting.executeScript({ target: { tabId: w.tabId, allFrames: true }, files: ["plan_reader.js"] });
         return chrome.scripting.executeScript({ target: { tabId: w.tabId, allFrames: true }, func: refreshPlanList, args: [w.date] });
       });
-    } catch (_) { await save({ note: "读不到计划页面（可能在加载），下一分钟再试。" }); return; }
+    } catch (_) { await missed("读不到计划页面。看看那一页是不是打不开了，刷新一下就会接着盯。", 5); return; }
     const frames = results.filter(r => r.result);
-    const good = frames.filter(r => r.result.date === w.date && !r.result.wrongDate)
+    const good = frames.filter(r => r.result.date === w.date && !r.result.wrongDate && !r.result.stale)
       .sort((a, b) => (b.result.visible - a.result.visible) || (b.result.plans.length - a.result.plans.length));
     if (!good.length) {
-      const other = frames.find(r => r.result.wrongDate);
-      await save({ note: other ? `计划页面现在是 ${other.result.date}，不是 ${w.date}，先暂停；换回 ${w.date} 并搜索后会自动继续。` : "没找到计划列表，请让计划页面停在“生产计划”。下一分钟再看。" });
+      const other = frames.find(r => r.result.wrongDate), stale = frames.find(r => r.result.stale)?.result;
+      if (other) await missed(`计划页面现在是 ${other.result.date}，不是 ${w.date}，先暂停；换回 ${w.date} 并搜索后会自动继续。`, 10);
+      else if (stale?.login) await missed("公司网站的登录过期了。重新登录，打开“生产计划”并搜索，就会接着盯。", 0);
+      else if (stale) await missed(stale.offline ? "连不上公司网站，计划列表没有刷新。网络好了会自己接着盯。" : "计划列表没有刷新成功，看到的还是旧的。刷新一下计划页面试试。", 5);
+      else await missed("没找到计划列表，请让计划页面停在“生产计划”。", 5);
       return;
     }
     const { frameId, result } = good[0];
-    notePlanList(result).catch(() => {});       // 查漏清单跟着更新，不等它
+    // 刚才还有计划，刷新完一个都没有了：多半是没读全，不当成“没有新的”
+    if (!result.plans.length && w.lastCount) { await missed("计划列表刷新后是空的，刚才还有计划。看看计划页面是不是正常。", 5); return; }
+    if (w.missedSince || w.lastCount !== result.plans.length) await save({ missedSince: 0, missedTold: false, lastCount: result.plans.length });
+    const listed = notePlanList(result).catch(() => null);       // 查漏清单跟着更新，不等它
     const mine = result.plans.filter(p => w.groups.includes(p.group));
     const initial = w.initial || mine.map(p => p.id);
     const handed = new Set(w.handed || []);       // 交给过下载的；下没下成看台账（ledger.js），没下成的会再交
@@ -906,6 +961,8 @@ async function groupWatchTick() {
       && (p.downloadState === "continue" || (p.downloadState === "redownload" && (w.includeRedownload || !initial.includes(p.id)))));
     const time = new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
     let note = `${time} 检查：这些组共 ${mine.length} 个计划，`;
+    // 汇总表里已有的计划，件数在网页上改过：表也跟着改
+    const recounted = w.autoExcel !== false ? await recountWatchExcel(w.date, mine) : null;
     if (todo.length) {
       todo.forEach(p => handed.add(p.id));
       const plans = todo.map(p => ({ id: p.id, title: p.title }));
@@ -918,7 +975,7 @@ async function groupWatchTick() {
       const history = [...(cur.history || []), ...fresh.map(p => ({ at: Date.now(), group: p.group, title: shortName(p.title) }))].slice(-50);
       // 件数 Excel（和“导出Excel”一样的表）：这一天盯到的所有组汇总在同一份表里，每来一批就更新（覆盖）这份表
       let excelName = "";
-      if (w.autoExcel !== false && fresh.length) {
+      if (w.autoExcel !== false && (fresh.length || recounted)) {
         const total = await addWatchExcelPlans(w.date, fresh);
         excelName = await exportWatchExcel(w.date, total).catch(() => "");
         if (excelName) note += `汇总 Excel 已更新（共 ${total.length} 个计划）：${excelName}。`;
@@ -935,7 +992,13 @@ async function groupWatchTick() {
       note += lostHere.length ? `没有新的要下载，${lostHere.length} 个没弄好（见上面的红框）。` : "没有新的要下载。";
       const noButton = mine.filter(p => p.downloadState === "unknown" && !settled(p));
       if (noButton.length) note += `${noButton.length} 个认不出下载按钮，没有下：${noButton.map(p => shortName(p.title)).join("、")}。`;
-      await save({ initial, note, frameId });
+      if (recounted) { const name = await exportWatchExcel(w.date, recounted).catch(() => ""); if (name) note += `有计划的件数变了，汇总 Excel 已更新：${name}。`; }
+      await save({ initial, note, frameId, ...(recounted ? { excels: (w.excels || 0) + 1 } : {}) });
+    }
+    const grown = ((await listed)?.grown || []).filter(g => mine.some(p => p.id === g.id));
+    if (grown.length) {
+      const after = (await chrome.storage.local.get(GROUP_WATCH_KEY))[GROUP_WATCH_KEY];
+      if (after) await save({ note: `${after.note || ""}${grown.length} 个下载过的计划又加了件数，后加的没有下：${grown.map(g => `${shortName(g.title)}（${g.from} 件变成 ${g.to} 件）`).join("、")}。` });
     }
     // 下载的同时点“继续打印”：只点这次要下载的、以及之前交给下载的计划里还显示“继续打印”的；点过的不会再点第二次
     if (w.autoPrint !== false && !printSession?.active) {
@@ -975,6 +1038,17 @@ async function addWatchExcelPlans(date, plans) {
   const all = await chrome.storage.local.get(null);
   const old = Object.keys(all).filter(k => k.startsWith("watchExcelPlans:") && k < `watchExcelPlans:${new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10)}`);
   if (old.length) await chrome.storage.local.remove(old);
+  return list;
+}
+
+// 汇总表里已有的计划，件数和网页上不一样了：改过来，返回整份表；都一样就返回 null
+async function recountWatchExcel(date, plans) {
+  const key = `watchExcelPlans:${date}`, list = (await chrome.storage.local.get(key))[key] || [];
+  const now = new Map(plans.filter(p => Number.isFinite(p.qty)).map(p => [p.id, p.qty]));
+  let changed = false;
+  for (const p of list) if (now.has(p.id) && now.get(p.id) !== p.qty) { p.qty = now.get(p.id); changed = true; }
+  if (!changed) return null;
+  await chrome.storage.local.set({ [key]: list });
   return list;
 }
 
@@ -1324,20 +1398,24 @@ function runZhuanPS(downloads, check = false, { again = [] } = {}) {
     } else if (m?.type === "done") {
       finished = true;
       const text = m.text || "";
+      // 要人选用哪个 Photoshop：记下来去问，这次先结束
+      const askPs = m.ok && m.needPs?.need && await notePsNeed(m.needPs, check || !m.needPs.waiting);
+      if (m.ok && !askPs && m.needPs) await notePsNeed(null);
       // 先按计划记账，再说结果：有计划没弄好时，不能说「完成」
       let lost = [];
       if (!check) {
         const work = await workReady;
-        await (m.ok && Array.isArray(m.plans) ? noteZhuanps(work, m.plans, text) : zhuanpsLost(work.again, "整理转PS 出错了，还没整理", work.keys));
+        await (m.ok && Array.isArray(m.plans) ? noteZhuanps(work, m.plans, text, !!m.needPs?.need) : zhuanpsLost(work.again, "整理转PS 出错了，还没整理", work.keys));
         lost = lostList(await readLedger());
       }
-      let problem = !m.ok || /有问题的压缩包|没找到 Photoshop|Photoshop：没找到|不存在！|Photoshop 转PS 出错|没有转出新的 PSD|没转成|不再自动重试/.test(text);
+      let problem = !m.ok || /有问题的压缩包|没找到 Photoshop|Photoshop：没找到|不存在！|Photoshop 转PS 出错|没有转出新的 PSD|没转成|不再自动重试|也不再自动转/.test(text);
       let head, notify = "";
       if (check) {
         const issues = [];
         if (!/本地助手：正常/.test(text)) issues.push("本地助手异常");
         if (/不存在！/.test(text)) issues.push("下载文件夹不存在");
         if (/Photoshop：没找到/.test(text)) issues.push("没找到 Photoshop");
+        else if (askPs) issues.push("要你选用哪个 Photoshop");
         if (/读不到下载地址/.test(text)) issues.push("日期读不到下载地址，会用北京时间");
         head = issues.length ? `本地助手自检：发现问题（${issues.join("、")}）` : "本地助手自检：全部正常";
       } else {
@@ -1352,6 +1430,7 @@ function runZhuanPS(downloads, check = false, { again = [] } = {}) {
         else if (stuck) ps = `，Photoshop 没转完（转好 ${stuck[1]}/${stuck[2]} 张，没转好的下次整理时再试）`;
         else if (converted) ps = `，转好 PSD ${converted[1]} 张${/另有 \d+ 张没转成/.test(text) ? "（有的没转成，下次整理时再试）" : ""}`;
         else if (sent) ps = `，${sent[1]} 张送去转PS`;
+        else if (askPs && m.needPs.waiting) ps = `，${m.needPs.waiting} 张图等你选用哪个 Photoshop，在上面的框里选`;
         else if (/没找到 Photoshop/.test(text)) ps = "，没找到 Photoshop（需手动转PS）";
         else ps = "，没有新图片要转PS";
         if (!m.ok) head = "整理转PS 出错";
@@ -1361,7 +1440,8 @@ function runZhuanPS(downloads, check = false, { again = [] } = {}) {
         if (lost.length) { problem = true; head = `${lostText(lost)}。\n其余的：${head.replace(/^整理转PS 完成：/, "")}`; }
         else if (trying) head = `${head.replace(/^整理转PS 完成：/, "整理转PS，先做好的：")}${trying}`;
         // 转了图（或出了问题）就在右下角说一声，不用盯着 Photoshop 看
-        if (sent || problem) notify = lost.length ? lostTitle(lost) : head.split("\n")[0];
+        if (askPs && !lost.length) { problem = true; notify = ""; }      // 已经单独通知过要选了
+        else if (sent || problem) notify = lost.length ? lostTitle(lost) : head.split("\n")[0];
       }
       setPlanDownloadState(`${head}\n${text}`, { running: false, error: problem });
       if (notify) {
@@ -1478,6 +1558,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message?.type === "startGroupWatch") { startGroupWatch(message).then(sendResponse); return true; }
+  // 「⋯」里的「这台先试新版」：打开以后马上看一次有没有新版
+  if (message?.type === "firstPc") { (async () => { await chrome.storage.local.set({ firstPc: !!message.on }); await saveUpdateState({ okAt: 0 }); if (message.on) updateTick(); sendResponse({ ok: true }); })(); return true; }
   if (message?.type === "notePlanList") { notePlanList(message.read, { now: true }).then(sendResponse).catch(e => sendResponse({ ok: false, text: e.message || "" })); return true; }
   if (message?.type === "stopGroupWatch") { stopGroupWatch("你点了停止。").then(() => sendResponse({ ok: true })); return true; }
   if (message?.type === "stopPlanDownload") { planDownloadStop = true; sendResponse({ ok: planDownloadRunning }); return false; }

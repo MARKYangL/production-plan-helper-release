@@ -130,6 +130,16 @@ body.watch .live-title{ color:var(--primary); }
 body.watch #history .grp{ color:var(--primary); }
 body.watch #history li{ border-top:1px solid var(--border); }
 body.watch .opt{ gap:8px; }
+/* 转PS 用哪个 Photoshop（ps_pick.js） */
+#psPick{ background:var(--card); border:1px solid var(--primary); border-radius:var(--radius); box-shadow:var(--shadow); padding:10px 14px; margin:0 0 10px; font-size:12px; }
+#psPick[hidden]{ display:none; }
+#psPick .lost-title{ font-weight:600; font-size:14px; }
+#psPick .ps-list{ display:flex; flex-direction:column; gap:6px; margin:8px 0; }
+#psPick .ps-item{ display:grid; grid-template-columns:1fr auto; gap:2px 8px; text-align:left; padding:7px 12px; height:auto; border-radius:var(--r); white-space:normal; line-height:1.4; }
+#psPick .ps-item.now{ border-color:var(--primary); }
+#psPick .ps-item span{ color:var(--text2); font-weight:normal; }
+#psPick .ps-item small{ grid-column:1 / -1; color:var(--text2); font-weight:normal; word-break:break-all; }
+#psPick .lost-btns{ display:flex; gap:8px; margin:8px 0 6px; }
 /* 没下成的计划（lost.js） */
 #lost{ background:var(--card); border:1px solid var(--border); border-radius:var(--radius); box-shadow:var(--shadow); padding:10px 14px; margin:0 0 10px; font-size:12px; }
 #lost[hidden]{ display:none; }

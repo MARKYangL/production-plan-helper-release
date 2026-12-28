@@ -317,14 +317,20 @@ async function zhuanpsWork(again = []) {
   const got = list.filter(e => e.stage === "got" && e.path), psd = list.filter(e => e.folder && (e.stage === "psd" || e.stage === "bad" && e.kind === "psd"));
   return { keys: got.map(e => e.key), again, expect: got.map(e => e.path), folders: psd.map(e => e.folder), againFolders: psd.filter(e => again.includes(e.key)).map(e => e.folder) };
 }
-function noteZhuanps(work, plans, text) {
+function noteZhuanps(work, plans, text, waitPs = false) {
   const psError = text.match(/Photoshop 转PS 出错：([^\n（]*)/)?.[1] || (/没找到 Photoshop/.test(text) ? "没找到 Photoshop" : "");
+  const psWhy = text.match(/Photoshop 记下的原因：([^\n]*)/)?.[1];
   return withLedger(all => {
     const checkPsd = (e, r) => {
-      if (!r.left) { Object.assign(e, { stage: "done", kind: "", reason: "", folder: r.folder, at: Date.now() }); return; }
-      const reason = `${r.left} 张图没转成${psError ? `：${psError}` : ""}`;
+      if (!r.left) { delete e.waitPs; Object.assign(e, { stage: "done", kind: "", reason: "", folder: r.folder, at: Date.now() }); return; }
+      // odd：重转过一次，存出来的还是查不过。没删、也不再自动转，等人看一眼
+      const odd = r.odd || 0, more = r.left - odd, look = odd ? `${odd} 张 PSD 重转过一次，还是像没存完。请在 Photoshop 里打开看一眼：是好的就点「不用管了」，是坏的点「再试一次」` : "";
+      const reason = [more && `${more} 张图没转成${psError || psWhy ? `：${psError || psWhy}` : ""}`, look, !more && psError && work.again.includes(e.key) && `这次没转：${psError}`].filter(Boolean).join("；");
       e.folder = r.folder;
-      if (!psError && !e.psdTries) Object.assign(e, { stage: "psd", kind: "psd", psdTries: 1, nextAt: Date.now() + PSD_AGAIN_SECONDS * 1000, reason: `${reason}，等一会儿自动再转`, at: Date.now() });
+      // 还没选用哪个 Photoshop：不算没转成，选好了接着转（ps_pick_bg.js）
+      if (waitPs) { Object.assign(e, { stage: "psd", kind: "psd", waitPs: true, nextAt: Date.now() + 30 * 86400000, reason: `${r.left} 张图等你选用哪个 Photoshop`, at: Date.now() }); return; }
+      delete e.waitPs;
+      if (!odd && !psError && !e.psdTries) Object.assign(e, { stage: "psd", kind: "psd", psdTries: 1, nextAt: Date.now() + PSD_AGAIN_SECONDS * 1000, reason: `${reason}，等一会儿自动再转`, at: Date.now() });
       else if (e.stage !== "bad" || e.reason !== reason) setBad(e, "psd", reason);
     };
     for (const key of work.keys) {

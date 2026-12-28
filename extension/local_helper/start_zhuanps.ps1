@@ -9,6 +9,7 @@ param(
   [string]$Jsx,                    # 要运行的脚本
   [string]$Photoshop,              # Photoshop.exe
   [string]$ProgIds = "",           # 依次试的接口名，逗号隔开
+  [int]$Major = 0,                 # 选好的 Photoshop 的主版本号（CS3 是 10）；叫来的是别的版本就不用。0 = 不核对
   [string]$StartPath,              # 脚本一开始运行就会写这个文件
   [string]$MarkPath,               # 脚本结束（或出错）时写这个文件
   [string]$HowPath,                # 这里写给 zhengli_zhuanps.ps1 看：DONE = 叫过了；BUSY = Photoshop 正忙；FILE 原因 = 改成打开脚本文件了
@@ -33,6 +34,23 @@ function Test-Busy($err) {
   return $false
 }
 
+# 有的版本不告诉 PowerShell 自己有哪些功能，直接写 $app.xxx 会说没有；换成按名字叫，一样能用
+function Get-PsVersion($app) {
+  $v = ""
+  try { $v = [string]$app.Version } catch { if (Test-Busy $_) { throw } }
+  if (-not $v) { try { $v = [string]$app.GetType().InvokeMember("Version", [Reflection.BindingFlags]::GetProperty, $null, $app, $null) } catch { if (Test-Busy $_) { throw } } }
+  return $v
+}
+function Invoke-Jsx($app) {
+  # 三个参数都写上：脚本、给脚本的参数（没有）、1 = 出错时不要打开调试器
+  [object[]]$none = @()
+  try { $null = $app.DoJavaScriptFile([string]$Jsx, $none, 1) }
+  catch {
+    if ($_.FullyQualifiedErrorId -notmatch 'MethodNotFound') { throw }
+    $null = $app.GetType().InvokeMember("DoJavaScriptFile", [Reflection.BindingFlags]::InvokeMethod, $null, $app, [object[]]@([string]$Jsx, $none, 1))
+  }
+}
+
 $deadline = (Get-Date).AddSeconds($BusySeconds)
 $reason = "没找到 Photoshop 的自动化接口"
 foreach ($id in @($ProgIds -split "," | Where-Object { $_ })) {
@@ -41,9 +59,11 @@ foreach ($id in @($ProgIds -split "," | Where-Object { $_ })) {
     $again = $false
     try {
       $app = New-Object -ComObject $id
-      # 三个参数都写上：脚本、给脚本的参数（没有）、1 = 出错时不要打开调试器
-      [object[]]$none = @()
-      $null = $app.DoJavaScriptFile([string]$Jsx, $none, 1)
+      if ($Major) {
+        $v = Get-PsVersion $app
+        if ($v -match '^(\d+)' -and [int]$matches[1] -ne $Major) { $reason = "叫来的是另一个版本的 Photoshop（$v）"; break }
+      }
+      Invoke-Jsx $app
       Write-Text $HowPath "DONE"
       return
     } catch {
