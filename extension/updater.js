@@ -28,7 +28,7 @@ const readUpdateState = async () => (await chrome.storage.local.get(UPDATE_KEY))
 let updateWrites = Promise.resolve();
 const queued = fn => (updateWrites = updateWrites.then(fn, fn).catch(() => {}));
 const saveUpdateState = patch => queued(async () => { await chrome.storage.local.set({ [UPDATE_KEY]: { ...(await readUpdateState()), ...patch } }); });
-// 更新日志：「⋯」→「保存更新日志」导出来的就是它
+// 更新日志：「⋯」→「设置和检查」→「保存更新日志」导出来的就是它
 const updateLog = text => queued(async () => {
   const list = (await chrome.storage.local.get(UPDATE_LOG_KEY))[UPDATE_LOG_KEY] || [];
   list.push(`${new Date().toLocaleString("sv-SE")} [${runningVersion()}] ${text}`);
@@ -202,7 +202,7 @@ async function reportUpdate(status, text, extra = {}) {
   return { ok: ![...UPDATE_FAILED, ...UPDATE_TELL].includes(status), status, message: text };
 }
 
-// 看有没有新版，有就换上。manual：在「⋯」菜单里点的。不管哪里出问题，一定会有一句结果
+// 看有没有新版，有就换上。manual：在「⋯」→「设置和检查」里点的。不管哪里出问题，一定会有一句结果
 async function checkForUpdate({ manual = false } = {}) {
   if (updateWorking) return { ok: true, status: "working", message: "正在检查更新，请稍等。" };
   updateWorking = true;

@@ -334,11 +334,16 @@ async function jumpToPlan(file) {
     const [res] = await chrome.scripting.executeScript({ target: { tabId: tab.id, frameIds: [planFrameId] }, func: locatePlanCard, args: [file.id] });
     if (res?.result === "hidden") { $("status").textContent = OTHER_TAB; $("status").className = "warning"; return; }
     if (!res?.result) { $("status").textContent = `网页上找不到“${shortTitle(file.title)}”了，请点右上角“重新统计”。`; $("status").className = "warning"; return; }
-    const ids = [...$("groups").querySelectorAll(".file-check:checked")].map(box => box.dataset.fileId);
-    const open = [...$("groups").querySelectorAll(".file-list")].filter(list => list.style.display === "block").map(list => list.dataset.groupList);
-    await chrome.storage.local.set({ jumpRestore: { tabId: tab.id, date: selectedDate, ids, open, at: Date.now() } });
+    await saveSelection(tab.id);
     window.close();
   } catch (_) { $("status").textContent = "无法跳转，请确认官网页面还开着并重新统计。"; $("status").className = "warning"; }
+}
+
+async function saveSelection(tabId = currentTabId) {
+  if (!lastResult) return;
+  const ids = [...$("groups").querySelectorAll(".file-check:checked")].map(box => box.dataset.fileId);
+  const open = [...$("groups").querySelectorAll(".file-list")].filter(list => list.style.display === "block").map(list => list.dataset.groupList);
+  await chrome.storage.local.set({ jumpRestore: { tabId, date: selectedDate, ids, open, at: Date.now() } });
 }
 
 async function restoreAfterJump(tabId) {
@@ -515,7 +520,7 @@ $("downloadPlans").addEventListener("click", async()=>{
   if (!confirmed) { button.disabled=false; return; }
   $("status").textContent="正在启动下载流程…"; $("status").className="";
   chrome.runtime.sendMessage({type:"startPlanDownload",sourceTabId:tab.id,planFrameId,plans,unknown,date:selectedDate}).then(result=>{
-    if (!result?.ok) { $("status").textContent=result?.message||"下载流程未能启动。"; $("status").className="warning"; }
+    if (!result?.ok) sayState({ message: "下载流程未能启动。", error: true, ...(result || {}) });
     else if (/加进这一批/.test(result.message||"")) { $("status").textContent=result.message; $("status").className=""; }
     button.disabled=false;
   }).catch(error=>{ $("status").textContent=error.message||"下载流程未能启动。"; $("status").className="warning"; button.disabled=false; });
@@ -573,7 +578,8 @@ $("printAndDownload").addEventListener("click", async () => {
     const r = await chrome.runtime.sendMessage({ type: "startPrintThenDownload", sourceTabId: tab.id, planFrameId, date: selectedDate,
       planIds: plan.print.map(file => file.id), printUnknown: unsure.map(file => file.id), plans: plan.download.map(file => ({ id: file.id, title: file.title })),
       unknown: plan.picked.filter(file => !plan.download.includes(file)).map(file => ({ id: file.id, title: file.title })) });
-    if (!r?.ok) throw new Error(r?.message || "打印并下载没有完成。");
+    if (!r?.ok && r?.brief === undefined) throw new Error(r?.message || "打印并下载没有完成。");
+    if (!r.ok) sayState(r);
     const p = r.print;
     if (p) for (const file of pagePlanData) {
       if (p.confirmed.includes(file.id)) file.printState = "reprint";
@@ -590,7 +596,8 @@ $("printAndDownload").addEventListener("click", async () => {
 (async()=>{
   const stored=await chrome.storage.local.get("planDownloadState");
   const state=stored.planDownloadState;
-  const showState=()=>{ $("status").textContent=state.message; $("status").className=state.error?"warning":""; showStopWait(state); };
+  // 要说的都在红框里了：留着刚统计出来的那句
+  const showState=()=>{ if (state.brief!=="") sayState(state); showStopWait(state); };
   try {
     const [tab]=await chrome.tabs.query({active:true,currentWindow:true});
     if (tab?.url && isCompanyUrl(tab.url) && await chrome.permissions.contains({origins:[`${new URL(tab.url).origin}/*`]})) { await readPlans(true); if (lastResult) await restoreAfterJump(tab.id); }
@@ -606,11 +613,16 @@ $("printAndDownload").addEventListener("click", async () => {
 chrome.storage.onChanged.addListener((changes,area)=>{
   const state=changes.planDownloadState?.newValue;
   if (area==="local"&&state?.message) {
-    $("status").textContent=state.message;
-    $("status").className=state.error?"warning":"";
+    sayState(state);
     showStopWait(state);
   }
 });
+// 没弄成的计划红框（lost.js）里已经写着，下面这行只说剩下的：后台把它放在 brief 里（ledger.js 的 allInBox）；没有 brief 就全写
+function sayState({ message, error, brief, briefError }) {
+  const own = brief === undefined;
+  $("status").textContent = own ? message : brief;
+  $("status").className = (own ? error : briefError) ? "warning" : "";
+}
 // 稿件还在制作、插件在自动重试时，显示“停止等待”
 function showStopWait(state) { $("stopWait").hidden = !(state?.running && state.waiting > 0); }
 $("stopWait").addEventListener("click", async () => {
@@ -1086,6 +1098,7 @@ $("helperCheck").addEventListener("click", async () => {
 async function showUpdateBtn() {
   const { autoUpdate: u } = await chrome.storage.local.get("autoUpdate");
   const trouble = ["denied", "folder", "readonly", "nohelper"].includes(u?.status);
+  $("moreSet").textContent = trouble ? "设置和检查（要处理一下）" : "设置和检查";
   $("checkUpdate").textContent = trouble ? "检查更新（要处理一下）" : `检查更新（现在 ${chrome.runtime.getManifest?.().version || ""}）`;
 }
 showUpdateBtn();
@@ -1185,7 +1198,7 @@ async function showHelperNotice() {
   }
   if ($("helperNotice").hidden) return;
   if (!helperSaved) $("helperText").textContent = moved ? "插件文件夹换过位置，自动更新找不到它，要重装一次本地助手。" : "本地助手还没装，自动更新和整理转PS 用不了。";
-  else $("helperText").textContent = "双击下载文件夹里的「安装打印计划插件.bat」，Windows 问的话点「运行」。\n" + (moved ? "装好后点「⋯」→「检查更新」。" : "装好后这条提示会自己消失。");
+  else $("helperText").textContent = "双击下载文件夹里的「安装打印计划插件.bat」，Windows 问的话点「运行」。\n" + (moved ? "装好后点「⋯」→「设置和检查」→「检查更新」。" : "装好后这条提示会自己消失。");
   $("helperInstall").textContent = helperSaved ? "再下载一次" : "安装助手";
   // 装好了没有，隔几秒问一次（后台把结果记在 helperMissing，变了会再走到上面）
   const ask = () => chrome.runtime.sendMessage({ type: "pingHelper" }).catch(() => {});
@@ -1221,7 +1234,10 @@ $("statusToggle").addEventListener("click", () => { $("status").classList.toggle
 requestAnimationFrame(refreshStatusToggle);
 
 $("helpBtn").addEventListener("click", () => { $("help").hidden = !$("help").hidden; });
-$("moreBtn").addEventListener("click", event => { event.stopPropagation(); $("moreMenu").hidden = !$("moreMenu").hidden; });
+// 少用的收在「设置和检查」里，点一下在原地展开；每次打开菜单都是收起来的
+function showSet(open) { $("moreSetList").hidden = !open; $("moreSet").setAttribute("aria-expanded", String(open)); }
+$("moreBtn").addEventListener("click", event => { event.stopPropagation(); $("moreMenu").hidden = !$("moreMenu").hidden; showSet(false); });
+$("moreSet").addEventListener("click", event => { event.stopPropagation(); showSet($("moreSetList").hidden); });
 $("moreMenu").addEventListener("click", () => { $("moreMenu").hidden = true; });
 document.addEventListener("click", event => { if (!event.target.closest(".menu-wrap")) $("moreMenu").hidden = true; });
 

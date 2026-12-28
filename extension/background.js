@@ -39,6 +39,7 @@ chrome.tabs.onRemoved.addListener(tabId => {
 let pageQueue = Promise.resolve();
 function withPage(fn) { const r = pageQueue.then(fn, fn); pageQueue = r.catch(() => {}); return r; }
 
+// brief：红框里已经写着的不再说一遍，插件窗口只显示这一句（ledger.js 的 allInBox）；briefError：这一句本身也是出错
 async function setPlanDownloadState(message, extra = {}) {
   await chrome.storage.local.set({ [DOWNLOAD_STATE_KEY]: { message, updatedAt: Date.now(), running: true, ...extra } });
 }
@@ -599,7 +600,8 @@ async function runPlanDownloadBatch(message) {
     }
     await downloadReady();
     const resolved = matched.length, total = plans.length + lost.length;
-    await setPlanDownloadState(waiting.length ? waitingText(waiting, silent, matched.length, startedAt) : `打包进度：已找到 ${resolved}/${total} 个计划记录，${matched.length} 个已完成并开始下载。${lost.length ? `\n${lost.length} 个没下成：${lost.map(p => `${shortName(p.title)}（${p.reason}）`).join("、")}` : ""}`, { waiting: waiting.length, error: !!lost.length });
+    const progress = waiting.length ? waitingText(waiting, silent, matched.length, startedAt) : `打包进度：已找到 ${resolved}/${total} 个计划记录，${matched.length} 个已完成并开始下载。`;
+    await setPlanDownloadState(`${progress}${!waiting.length && lost.length ? `\n${lost.length} 个没下成：${lost.map(p => `${shortName(p.title)}（${p.reason}）`).join("、")}` : ""}`, { waiting: waiting.length, error: !!lost.length, ...(lost.length && await allInBox(date, lost) ? { brief: progress } : {}) });
     if (resolved === plans.length && matched.every(m => triedIds.has(m.row.id))) break;
     if (resolved < active.length) needPoll = true;
     await wait(4000);
@@ -617,12 +619,18 @@ async function runPlanDownloadBatch(message) {
   // 现在真的下完了几个（剩下的还在下；断了的 ledger.js 会自动再下）。都下完了才说「完成」
   const book = await readLedger(), entries = matched.map(m => book[ledgerKey(date, m.plan.id)]).filter(Boolean);
   const loading = entries.filter(e => ["zip", "retry", "pack"].includes(e.stage)).length;
+  // 下好了的：没解压好、没转成 PSD 的，压缩包也是下好了的
+  const loaded = entries.filter(e => ["got", "done", "psd"].includes(e.stage) || e.stage === "bad" && ["unzip", "zhuanps", "psd"].includes(e.kind)).length;
+  // 先下好的可能早就整理过了：还有没下完的、下好还没整理的，才说会自动整理
+  const willSort = autoOn && (loading || entries.some(e => e.stage === "got"));
   const total = plans.length + lost.length;
   lost.push(...entries.filter(e => e.stage === "bad"));
   const lostNote = lost.length ? `${lost.length} 个计划没下成：${lost.map(p => `${shortName(p.title)}（${p.reason}）`).join("、")}。\n` : "";
-  const summary = `${lostNote}${lost.length || loading ? "" : "下载完成："}已选 ${total} 个计划，打包好 ${matched.length} 个${loading ? `，还有 ${loading} 个压缩包正在下载` : `，下好 ${entries.filter(e => ["got", "done"].includes(e.stage)).length} 个压缩包`}。${stopped ? "你点了停止等待。" : ""}${autoOn ? "\n这些压缩包下载完后，会自动整理转PS。" : ""}`;
-  batchNote = { date, ids: matched.map(m => m.plan.id) };
-  await setPlanDownloadState(summary, { error: !!lost.length, waiting: 0, downloaded: downloadAction.clicked.length, running: false });
+  const rest = `${lost.length || loading ? "" : "下载完成："}已选 ${total} 个计划，打包好 ${matched.length} 个${loading ? `，还有 ${loading} 个压缩包正在下载` : `，下好 ${loaded} 个压缩包`}。${stopped ? "你点了停止等待。" : ""}${willSort ? "\n这些压缩包下载完后，会自动整理转PS。" : ""}`;
+  const summary = lostNote + rest;
+  // 自动再下的只有断了的那几个：前面那一批里别的也接着算，不然不知道它们还在不在下
+  batchNote = { date, ids: [...new Set([...(message.again && batchNote?.date === date ? batchNote.ids : []), ...matched.map(m => m.plan.id)])] };
+  await setPlanDownloadState(summary, { ...(lost.length && await allInBox(date, lost) ? { brief: rest } : {}), error: !!lost.length, waiting: 0, downloaded: downloadAction.clicked.length, running: false, ...(loading ? { batch: batchNote } : {}) });
   // “盯新计划”自动下载的：不抢你的窗口，几秒后把打包记录页关掉，免得标签越开越多
   if (message.fromWatch) setTimeout(() => chrome.tabs.remove(logTab.id).catch(() => {}), 8000);
   else { try { await chrome.tabs.update(logTab.id, { active: true }); } catch (_) {} }
@@ -632,7 +640,10 @@ async function runPlanDownloadBatch(message) {
 // 开始一批下载（弹窗、盯新计划、自动再试都走这里）。中途出错：这一批里还没下成的计划都写上原因，不会不声不响地没了
 async function startBatch(message) {
   planDownloadRunning = true;
-  try { return await runPlanDownloadBatch(message); }
+  try {
+    if (message.again) batchNote ||= (await chrome.storage.local.get(DOWNLOAD_STATE_KEY))[DOWNLOAD_STATE_KEY]?.batch || null;
+    return await runPlanDownloadBatch(message);
+  }
   catch (error) {
     const text = error.message || "一键下载失败，请查看打包记录页面。";
     const more = currentBatch?.add || [];
@@ -642,8 +653,9 @@ async function startBatch(message) {
     const none = message.plans.filter(p => !book[ledgerKey(message.date, p.id)]);
     if (none.length && message.date) await noteStart(message.date, none);
     await withLedger(all => { for (const e of Object.values(all)) if (e.date === message.date && [...message.plans, ...more].some(p => p.id === e.id) && ["submit", "wait", "pack"].includes(e.stage)) setBad(e, "batch", text, { relink: true, watchAgain: true, fails: (e.fails || 0) + 1 }); });
-    await setPlanDownloadState(text, { error: true, running: false });
-    return { ok: false, message: text };
+    const told = await boxSays(text) ? { brief: "" } : {};
+    await setPlanDownloadState(text, { error: true, running: false, ...told });
+    return { ok: false, message: text, ...told };
   } finally { planDownloadRunning = false; currentBatch = null; ledgerSoon(500); allDownNote(); }
 }
 
@@ -724,18 +736,20 @@ async function finishAutoWatch(w, timedOut) {
   if (!w.done.length) {
     if (w.failed.length) {
       const all = await readLedger(), bad = lostList(all);
-      await setPlanDownloadState(bad.length ? `${lostText(bad)}。` : `压缩包没有下载成功（${w.failed.length} 个下载失败），没有自动整理转PS。${await tryingText()}`, { running: false, error: true });
+      const failed = `压缩包没有下载成功（${w.failed.length} 个下载失败），没有自动整理转PS。`;
+      await setPlanDownloadState(bad.length ? `${lostText(bad)}。` : failed + await tryingText(), { running: false, error: true, brief: bad.length ? "" : failed, briefError: !bad.length });
     }
     return;
   }
   const missing = Math.max(0, w.expected, w.ids.length) - w.done.length;
-  const note = missing > 0
-    ? `已下完 ${w.done.length} 个压缩包，还有 ${missing} 个没下完${w.failed.length ? `（${w.failed.length} 个下载失败）` : ""}，先整理已下完的；剩下的下完后会自动再整理一次。${await tryingText()}`
+  const brief = missing > 0
+    ? `已下完 ${w.done.length} 个压缩包，还有 ${missing} 个没下完${w.failed.length ? `（${w.failed.length} 个下载失败）` : ""}，先整理已下完的；剩下的下完后会自动再整理一次。`
     : `${w.done.length} 个压缩包都下载完了，自动开始整理转PS…`;
-  await setPlanDownloadState(note);
+  const note = brief + (missing > 0 ? await tryingText() : "");
+  await setPlanDownloadState(note, { brief });
   await new Promise(r => setTimeout(r, 1500)); // 等浏览器把文件改好名、写完
   const r = runZhuanPS();
-  if (!r.ok) await setPlanDownloadState(`${note}\n${r.message}`, { running: false, error: true });
+  if (!r.ok) await setPlanDownloadState(`${note}\n${r.message}`, { running: false, error: true, brief: `${brief}\n${r.message}`, briefError: true });
 }
 
 // 到时候了：真的都下完就整理。这一批还在进行就清零接着盯后面的；已经结束就不盯了。
@@ -1363,6 +1377,20 @@ const HELPER = "com.haoyipod.zhuanps";
 let zhuanpsPort = null;
 let zhuanpsSeenAt = 0;      // 本地助手上次有动静的时间（卡死了的不能一直拦着自动更新）
 let zhuanpsAgain = null;    // 正在整理时又有新的压缩包下完了：记下来，这一次结束后马上再整理一次
+// 有计划在红框里时，下面那行字怎么说：这次没弄好的都在红框里，就只说做好了多少；有不在红框里的（不是插件下的压缩包），原样写出来
+async function zhuanpsBrief({ m, text, first, problem, made, converted }) {
+  const all = Object.values(await readLedger()), wrong = (m.plans || []).filter(r => r.opened === false || r.bad || r.left);
+  const psd = text.match(/转好 (\d+)\/(\d+) 张/), left = wrong.reduce((sum, r) => sum + (r.left || 0), 0);
+  const boxed = r => all.some(e => e.stage === "bad" && (r.folder && e.folder === r.folder || r.zip && r.zip === fileOf(e.path)));
+  const outside = wrong.filter(r => !boxed(r)), more = Math.max(psd ? psd[2] - psd[1] - left : 0, 0) + outside.reduce((sum, r) => sum + (r.left || 0), 0);
+  // 不在红框里的只是没转成、出的错又和红框里的一样：错误不说两遍，说还有几张、是哪个
+  const why = text.match(/Photoshop 转PS 出错：([^\n（]*)/)?.[1], same = why && outside.every(r => r.opened !== false && !r.bad) && all.some(e => e.stage === "bad" && e.kind === "psd" && e.reason.includes(why));
+  if (!problem || !m.ok || !wrong.length || (outside.length || more) && !same) return { brief: `${first}\n${text}`, briefError: problem };
+  const done = (psd || converted)?.[1], good = made ? `整理转PS，做好的：${made}${done ? `，转好 PSD ${done} 张` : ""}` : "整理转PS 做完了";
+  const names = outside.map(r => fileOf(r.folder || r.zip)).filter(Boolean);
+  const rest = more ? `；另有 ${more} 张没转成，不在红框里${names.length ? `：${names.slice(0, 3).join("、")}${names.length > 3 ? " 等" : ""}` : ""}` : "";
+  return { brief: `${good}${rest}\n${text}`, briefError: !!more };
+}
 // again：要重新转PS 的计划（台账里的 key）。结果按计划记回台账（ledger.js）
 function runZhuanPS(downloads, check = false, { again = [] } = {}) {
   const title = check ? "本地助手自检" : "整理转PS";
@@ -1409,7 +1437,7 @@ function runZhuanPS(downloads, check = false, { again = [] } = {}) {
         lost = lostList(await readLedger());
       }
       let problem = !m.ok || /有问题的压缩包|没找到 Photoshop|Photoshop：没找到|不存在！|Photoshop 转PS 出错|没有转出新的 PSD|没转成|不再自动重试|也不再自动转/.test(text);
-      let head, notify = "";
+      let head, notify = "", brief = {};
       if (check) {
         const issues = [];
         if (!/本地助手：正常/.test(text)) issues.push("本地助手异常");
@@ -1436,14 +1464,16 @@ function runZhuanPS(downloads, check = false, { again = [] } = {}) {
         if (!m.ok) head = "整理转PS 出错";
         else if (/没有找到最近/.test(text) && !sent) head = "整理转PS：没有新的压缩包要整理";
         else head = `整理转PS 完成：新解压 ${fresh} 张${ps}${badZips ? `；${badZips} 个压缩包有图没解压出来` : ""}`;
-        const trying = await tryingText();
+        const trying = await tryingText(), first = head.replace(/^整理转PS 完成：/, "整理转PS，做好的：");
+        if (lost.length) brief = await zhuanpsBrief({ m, text, first, problem, made: fresh || sent ? `新解压 ${fresh} 张` : "", converted });
+        else if (trying) brief = { brief: `${head.replace(/^整理转PS 完成：/, "整理转PS，先做好的：")}\n${text}`, briefError: problem || !!askPs };
         if (lost.length) { problem = true; head = `${lostText(lost)}。\n其余的：${head.replace(/^整理转PS 完成：/, "")}`; }
         else if (trying) head = `${head.replace(/^整理转PS 完成：/, "整理转PS，先做好的：")}${trying}`;
         // 转了图（或出了问题）就在右下角说一声，不用盯着 Photoshop 看
         if (askPs && !lost.length) { problem = true; notify = ""; }      // 已经单独通知过要选了
         else if (sent || problem) notify = lost.length ? lostTitle(lost) : head.split("\n")[0];
       }
-      setPlanDownloadState(`${head}\n${text}`, { running: false, error: problem });
+      setPlanDownloadState(`${head}\n${text}`, { running: false, error: problem, ...brief });
       if (notify) {
         const where = [...text.matchAll(/^\s+(提前打印[^：\n]*)：(\d+) 张$/gm)].slice(0, 4).map(x => `${x[1]}：${x[2]} 张`);
         chrome.notifications.create("zhuanps" + Date.now(), { type: "basic", iconUrl: "icon128.png", title: notify.slice(0, 60), message: where.join("\n") || "详情打开插件看。", priority: problem ? 2 : 1 }).catch(() => {});
@@ -1458,10 +1488,12 @@ function runZhuanPS(downloads, check = false, { again = [] } = {}) {
     next(false);
     const notInstalled = NO_HELPER.test(err);
     if (notInstalled) noteHelper(true);
-    if (!check) workReady.then(work => zhuanpsLost(work.again, notInstalled ? "本地助手没装，还没整理" : "本地助手中途断开了，还没整理完", work.keys));
-    setPlanDownloadState(notInstalled
+    const why = notInstalled ? "本地助手没装，还没整理" : "本地助手中途断开了，还没整理完", said = notInstalled
       ? "还没安装本地助手：打开插件，点上面的「安装助手」，照着双击一次，装好后在“⋯”菜单里点“手动整理转PS”。"
-      : `本地助手中途断开${err ? `（${err}）` : ""}。已经解压好的文件不受影响，可以在“⋯”菜单里点“手动整理转PS”继续。`, { running: false, error: true });
+      : `本地助手中途断开${err ? `（${err}）` : ""}。已经解压好的文件不受影响，可以在“⋯”菜单里点“手动整理转PS”继续。`;
+    // 有计划因为这个没整理的，红框里写着了
+    (check ? Promise.resolve() : workReady.then(work => zhuanpsLost(work.again, why, work.keys))).catch(() => {})
+      .then(async () => setPlanDownloadState(said, { running: false, error: true, ...(!check && (await boxSays(why) || await boxSays(`压缩包下好了，${why}`)) ? { brief: "" } : {}) }));
   });
   // quiet：Photoshop 转完不弹“完成”提示框（不点掉会卡住下一批）；wait：等 Photoshop 转完再算结束，并报进度
   // 压缩包对应的计划日期一起交过去（本地助手用它定“提前打印几月几日”）
@@ -1599,7 +1631,8 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
       await setPlanDownloadState(`打印并下载：${note}正在开始下载…`, { running: true });
       const dl = await launchPlanDownload(message);
       if (!dl.ok) await markBad(message.date, message.plans || [], dl.message || "没有开始下载");
-      return { ...dl, print, message: `${note}${dl.message || ""}` };
+      const told = !dl.ok && await boxSays(dl.message || "没有开始下载");
+      return { ...dl, print, message: `${note}${dl.message || ""}`, ...(told ? { brief: note } : {}) };
     })().catch(e => ({ ok: false, message: e.message || "打印并下载没有完成。" })).then(r => { printThenRunning = false; ledgerSoon(500); sendResponse(r); });
     return true;
   }

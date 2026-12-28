@@ -39,6 +39,10 @@ function withLedger(fn) {
   ledgerQueue = run.catch(() => {});
   return run;
 }
+// 没弄成的计划红框（lost.js）里一个个写着，插件窗口下面那行字就不再说一遍：交给 setPlanDownloadState 的 brief 是去掉这些以后剩下的话，"" 就是没有别的要说。
+// 要先看过真的在红框里（或者你点过「不用管了」）才能给 brief；有一个不在，那行字照旧全写，免得两边都看不到
+const allInBox = async (date, plans) => { const all = await readLedger(); return plans.every(p => ["bad", "dropped"].includes(all[p.key || ledgerKey(date, p.id)]?.stage)); };
+const boxSays = async reason => lostList(await readLedger()).some(e => e.reason === reason);
 const setEntry = (key, patch) => withLedger(all => { if (all[key]) Object.assign(all[key], patch, { at: Date.now() }); });
 function setBad(e, kind, reason, extra = {}) { Object.assign(e, { stage: "bad", kind, reason, badAt: Date.now(), at: Date.now(), nextAt: 0 }, extra); }
 const armLedger = async () => { if (!await chrome.alarms.get("planLedger")) chrome.alarms.create("planLedger", { periodInMinutes: 1 }); };
@@ -52,8 +56,13 @@ function lostNotice() {
     if (!list.length) return;
     chrome.notifications.create("planLost", { type: "basic", iconUrl: "icon128.png", title: lostTitle(list), message: list.slice(0, 4).map(e => `${lostName(e)}：${e.reason}`).join("\n") + (list.length > 4 ? `\n……等 ${list.length} 个` : ""), requireInteraction: true, priority: 2, buttons: [{ title: "再试一次" }] }).catch(() => {});
     // 别的事都做完了：插件里最后那句话也要是它，不能停在「完成」
-    const said = (await chrome.storage.local.get(DOWNLOAD_STATE_KEY))[DOWNLOAD_STATE_KEY]?.message || "";
-    if (!planDownloadRunning && !zhuanpsPort && !said.includes(lostText(list))) await setPlanDownloadState(`${lostText(list)}。`, { running: false, error: true });
+    if (!zhuanpsPort) await allDownNote();
+    const last = (await chrome.storage.local.get(DOWNLOAD_STATE_KEY))[DOWNLOAD_STATE_KEY] || {};
+    if (!planDownloadRunning && !zhuanpsPort && !(last.message || "").includes(lostText(list))) {
+      // 插件窗口里红框已经写着：下面那行留着刚才（5 分钟内）那句，只去掉「完成」
+      const own = last.brief === undefined, brief = last.running || Date.now() - (last.updatedAt || 0) > 5 * 60000 ? "" : own ? (last.message || "").replace(/^(下载|整理转PS )完成：/, "") : last.brief;
+      await setPlanDownloadState(`${lostText(list)}。`, { running: false, error: true, brief, briefError: !!brief && !!(own ? last.error : last.briefError), ...(last.batch ? { batch: last.batch } : {}) });
+    }
   }, 1500);
 }
 chrome.notifications.onButtonClicked.addListener(id => { if (id === "planLost") { chrome.notifications.clear(id); retryPlans(); } });
@@ -147,15 +156,18 @@ chrome.downloads.onChanged.addListener(async delta => {
   else if (["complete", "interrupted"].includes(delta.state?.current)) settleDownload(delta.id, true);
 });
 
-// 没开「下载完自动整理转PS」时，下完了由这里说一声；真的都下完才说「完成」
-let batchNote = null;    // 最近一批：{ date, ids }
+// 没开「下载完自动整理转PS」时，下完了由这里说一声；真的都下完才说「完成」。有没下成的，红框里写着，这里只说其余的
+let batchNote = null;    // 最近一批：{ date, ids }。那句「正在下载」里也带着（batch），后台休息过也找得到
 async function allDownNote() {
-  if (!batchNote || planDownloadRunning || await autoEnabled()) return;
-  const all = await readLedger(), mine = batchNote.ids.map(id => all[ledgerKey(batchNote.date, id)]).filter(Boolean);
+  if (planDownloadRunning || await autoEnabled()) return;
+  const batch = batchNote || (await chrome.storage.local.get(DOWNLOAD_STATE_KEY))[DOWNLOAD_STATE_KEY]?.batch;
+  if (!batch) return;
+  const all = await readLedger(), mine = batch.ids.map(id => all[ledgerKey(batch.date, id)]).filter(Boolean);
   if (mine.some(e => LEDGER_ACTIVE.includes(e.stage))) return;
   const bad = mine.filter(e => e.stage === "bad"), done = mine.filter(e => e.stage === "done").length;
   batchNote = null;
-  if (!bad.length) await setPlanDownloadState(`下载完成：${done} 个压缩包都下好了。`, { running: false });
+  if (bad.length) await setPlanDownloadState(`${lostText(bad)}。`, { running: false, error: true, brief: done ? `其余 ${done} 个压缩包下好了。` : "" });
+  else await setPlanDownloadState(`下载完成：${done} 个压缩包都下好了。`, { running: false });
 }
 
 // ---------- 再试 ----------
@@ -381,7 +393,7 @@ async function startLedger() {
   const going = all.filter(e => ["submit", "wait", "pack"].includes(e.stage));
   if (st?.running && !planDownloadRunning && !zhuanpsPort) {
     const bad = lostList(all);
-    await setPlanDownloadState(going.length ? `插件重新启动过，接着下还没下完的 ${going.length} 个计划…` : bad.length ? `${lostText(bad)}。` : "插件重新启动过，刚才那一步没有做完。", { running: going.length > 0, error: !going.length });
+    await setPlanDownloadState(going.length ? `插件重新启动过，接着下还没下完的 ${going.length} 个计划…` : bad.length ? `${lostText(bad)}。` : "插件重新启动过，刚才那一步没有做完。", { running: going.length > 0, error: !going.length, ...(!going.length && bad.length ? { brief: "" } : {}) });
   }
   if (all.some(e => LEDGER_ACTIVE.includes(e.stage))) { armLedger(); ledgerSoon(3000); }
 }

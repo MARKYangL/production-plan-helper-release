@@ -10,7 +10,7 @@
     const parts = [make("div", "lost-title", titles[p.need]?.(p.list.length) || "转PS 用哪个 Photoshop")];
     if (p.need === "none" && p.text) parts.push(make("div", "hint", p.text.replace(/^没找到 Photoshop。/, "")));
     const note = make("div", "hint"); note.id = "psPickNote";
-    note.textContent = `${p.waiting ? `${p.waiting} 张图在等，选好自动接着转。` : ""}选一次就记住，更新插件也不变；以后在「⋯」里改。`;
+    note.textContent = `${p.waiting ? `${p.waiting} 张图在等，选好自动接着转。` : ""}选一次就记住，更新插件也不变；以后在「⋯」→「设置和检查」里改。`;
     const buttons = [];
     const pick = async path => {
       for (const b of buttons) b.disabled = true;

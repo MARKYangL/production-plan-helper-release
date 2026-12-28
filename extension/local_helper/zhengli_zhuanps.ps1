@@ -753,7 +753,7 @@ app.bringToFront();
         Write-Pending $left
         $which = "另一个版本"
         if ($otherOpen) { $which = Get-PsLabel $otherOpen }
-        Say ("Photoshop 转PS 出错：开着的是 {0}，选好的是 {1}，两个不能同时开。先把开着的那个存好关掉，再试一次；想换用哪个，点「⋯」里的「转PS 用哪个 Photoshop」" -f $which, (Get-PsLabel $info))
+        Say ("Photoshop 转PS 出错：开着的是 {0}，选好的是 {1}，两个不能同时开。先把开着的那个存好关掉，再试一次；想换用哪个，点「⋯」→「设置和检查」→「转PS 用哪个 Photoshop」" -f $which, (Get-PsLabel $info))
       } elseif ($left.Count -and -not $began -and $done -eq 0 -and $asAdmin) {
         Write-Pending $left
         Say "Photoshop 转PS 出错：Photoshop 是用管理员身份运行的，插件叫不动它。先关掉它；右键它的图标，点「属性」里的「兼容性」，去掉「以管理员身份运行此程序」，再试一次"
