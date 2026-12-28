@@ -211,6 +211,7 @@ function updateTotal() {
     const subtotal = $("groups").querySelector(`[data-group-total="${CSS.escape(group.key)}"]`);
     if (subtotal) subtotal.textContent = boxes.filter(x=>x.checked).reduce((s,x)=>s+Number(x.dataset.qty),0).toLocaleString("zh-CN") + " 件";
   }
+  globalThis.lookDraw?.();      // 选了外观时：把组名、件数排成那一套的样子（looks.js），字不变
 }
 
 // 把插件读到的件数和网页顶部的“总件数”核对，结果一直显示在件数栏下面。
@@ -235,6 +236,7 @@ function showPageCheck(result) {
   box.className = parts.length ? "warning" : "hint";
   box.textContent = parts.join("") || "按件数统计";
   box.hidden = false;
+  globalThis.lookDraw?.();
 }
 
 function render(result, savedRecord = {}) {

@@ -126,7 +126,7 @@
         <div id="moreMenu" class="menu" hidden>
           <button id="zhuanps" type="button" title="把下载好的计划压缩包按组解压到“提前打印+日期”文件夹，再用 Photoshop 转PS">手动整理转PS</button>
           <button id="rounds" type="button" disabled>轮次记录 / 撤销</button>
-          <button id="looksBtn" type="button" title="换插件窗口的样子：星舰座舱、极光流体、熔岩黑金，也能换回原来的样子">外观</button>
+          <button id="looksBtn" type="button" title="换插件窗口的样子：航显屏、账本、机台面板、轨道，也能换回原来的样子">外观</button>
           <button id="layoutTool" type="button">安装排版工具（蒙泰）</button>
           <button id="reportPage" type="button" title="打印米数统计：直接在浏览器里打开，不用装">打开统计网页（打印米数）</button>
           <button id="moreSet" type="button" aria-expanded="false" aria-controls="moreSetList" title="用哪个 Photoshop、自动整理和提醒的开关、检查更新、自检、更新日志">设置和检查</button>
@@ -163,7 +163,7 @@
       <li><b>没下成的计划</b>：下载断了会自己再下 3 次；还不行，插件上面会出红框，写着是哪个计划、为什么，关掉浏览器再开也还在，右下角也会通知。点「再试一次」重新来（不会多下一份，也不会重复打印）；自己处理好了就点「不用管了」。图没转成 PSD 的也写在这里。</li>
       <li><b>盯新计划</b>：点右上角「盯新计划」进入单独的页面，选要等的组，点「开始盯」，有新计划会自动下载，还可以同时点「继续打印」、导出这批的件数 Excel。详细说明在那个页面里。</li>
       <li><b>自动更新</b>：全程不用点。插件每小时看一次有没有新版，下载好以后，等没在打印、下载、整理转PS 时自己换上，右下角通知一声；盯新计划开着也会换，换完接着盯；公司网页不用刷新。没换成的 10 分钟后自己再试，新版跑不起来会自动换回旧版。一直没更新就点“⋯ → 设置和检查 → 保存更新日志”，把存下来的文件发给维护人员。</li>
-      <li><b>外观</b>：点“⋯ → 外观”换窗口的样子（星舰座舱、极光流体、熔岩黑金），点了马上变，会一直记住；光会自己慢慢流动，不想动就关掉下面的“动态”；想换回来选“原来的样子”。只改插件窗口，公司网页、Excel 和打印都不变。</li>
+      <li><b>外观</b>：点“⋯ → 外观”换窗口的样子（航显屏、账本、机台面板、轨道），点了马上变，会一直记住，勾好的计划不会丢；想换回来选“原来的样子”。“轨道”里颜色是组，同一个组每天同一个颜色。只改插件窗口，公司网页、Excel 和打印都不变。</li>
       <li>红框是本页还没点“继续打印”的计划，展开后可定位或“本页全部继续打印”。</li>
     </ol>
   </div>
@@ -172,7 +172,7 @@
   <div class="status-wrap"><div id="status" role="status" class="clamp">等待读取生产计划页面。</div><button id="statusToggle" type="button" hidden>展开 ▾</button><button id="stopWait" type="button" class="secondary" hidden>停止等待</button></div>
   <div id="roundsPanel" hidden></div>
   <section id="summary">
-    <div class="bar"><span id="date"></span><span>已选 <b id="pickedCount">0</b> 个计划 · <b id="total">0</b> 件</span></div>
+    <div class="bar"><span id="date"></span><span><span class="bar-p">已选 <b id="pickedCount">0</b> 个计划<span class="bar-dot"> · </span></span><b id="total">0</b><span class="bar-u"> 件</span></span></div>
     <div id="pageCheck" class="hint" hidden></div>
     <div id="planNews" class="warning" hidden></div>
     <div id="planListNote" class="warning" hidden></div>
