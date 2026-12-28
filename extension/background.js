@@ -1558,8 +1558,6 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     return true;
   }
   if (message?.type === "startGroupWatch") { startGroupWatch(message).then(sendResponse); return true; }
-  // 「⋯」里的「这台先试新版」：打开以后马上看一次有没有新版
-  if (message?.type === "firstPc") { (async () => { await chrome.storage.local.set({ firstPc: !!message.on }); await saveUpdateState({ okAt: 0 }); if (message.on) updateTick(); sendResponse({ ok: true }); })(); return true; }
   if (message?.type === "notePlanList") { notePlanList(message.read, { now: true }).then(sendResponse).catch(e => sendResponse({ ok: false, text: e.message || "" })); return true; }
   if (message?.type === "stopGroupWatch") { stopGroupWatch("你点了停止。").then(() => sendResponse({ ok: true })); return true; }
   if (message?.type === "stopPlanDownload") { planDownloadStop = true; sendResponse({ ok: planDownloadRunning }); return false; }

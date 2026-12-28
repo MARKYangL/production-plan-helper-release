@@ -1089,15 +1089,6 @@ async function showUpdateBtn() {
   $("checkUpdate").textContent = trouble ? "检查更新（要处理一下）" : `检查更新（现在 ${chrome.runtime.getManifest?.().version || ""}）`;
 }
 showUpdateBtn();
-// 新版先在一台电脑上试：打开的那台马上换，别的电脑晚一天自己换
-const showFirstPc = on => { $("firstPc").textContent = `这台先试新版：${on ? "开" : "关"}`; $("firstPc").setAttribute("aria-pressed", String(!!on)); };
-chrome.storage.local.get("firstPc").then(r => showFirstPc(r.firstPc));
-$("firstPc").addEventListener("click", async () => {
-  const on = !(await chrome.storage.local.get("firstPc")).firstPc;
-  await chrome.runtime.sendMessage({ type: "firstPc", on }).catch(() => {});
-  showFirstPc(on);
-  $("status").textContent = on ? "以后有新版，这台电脑先换上；别的电脑晚一天自己换。新版有问题，先在这台上看到。" : "这台电脑不先试新版了，和别的电脑一样晚一天自己换。"; $("status").className = "";
-});
 // 等后台回话最多等这么久；没回、或者后台没起来，都会变成一句话，不会一直等
 function ask(message, ms) {
   return Promise.race([
