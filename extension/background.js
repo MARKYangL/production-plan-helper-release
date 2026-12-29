@@ -1192,22 +1192,31 @@ async function collectManuscriptFiles(orders) {
       let html = "";
       for (const href of [order.href, order.alt].filter(Boolean)) {
         const url = new URL(href + (href.includes("?") ? "&" : "?") + "dialog=1", location.origin).href;
-        for (let attempt = 0; attempt < 2 && !html; attempt++) {
-          try { const res = await fetch(url, { credentials: "same-origin" }); if (res.ok) { const t = await res.text(); if (/image-item|img-downbox/.test(t) || attempt === 1) html = t; } } catch (_) {}
-          if (!html) await new Promise(r => setTimeout(r, 400));
+        let page = "";
+        for (let attempt = 0; attempt < 2 && !page; attempt++) {
+          try { const res = await fetch(url, { credentials: "same-origin" }); if (res.ok) { const t = await res.text(); if (/image-item|img-downbox|download-btn/.test(t) || attempt === 1) page = t; } } catch (_) {}
+          if (!page) await new Promise(r => setTimeout(r, 400));
         }
-        if (/image-item|img-downbox/.test(html)) break;
+        // 第一个地址打得开但里面没有图时，第二个地址也要读
+        if (/image-item|img-downbox|download-btn/.test(page)) { html = page; break; }
+        html = html || page;
       }
       if (!html) { out.failed = true; return out; }
       const doc = new DOMParser().parseFromString(html, "text/html");
       const links = [...doc.querySelectorAll(".image-item a[download], .img-downbox a[href*='downloadimg']")];
-      if (!links.length) { if (/登录|login/i.test(doc.body?.innerText || "")) out.failed = true; else out.empty = true; return out; }
-      for (const a of links) {
-        const href = new URL(a.getAttribute("href"), location.origin).href;
-        let src = ""; try { src = decodeURIComponent(new URL(href).searchParams.get("src") || ""); } catch (_) {}
-        const name = a.getAttribute("download") || src.split("?")[0].split("/").pop() || "";
+      // “线路二下载”：地址和文件名写在 data-url / data-name 里。有的单只有这一种
+      const second = [...doc.querySelectorAll(".download-btn[data-url]")];
+      if (!links.length && !second.length) { if (/登录|login/i.test(doc.body?.innerText || "")) out.failed = true; else out.empty = true; return out; }
+      const names = new Set();
+      for (const a of [...links, ...second]) {
+        const two = a.getAttribute("data-url");
+        const href = new URL(two || a.getAttribute("href"), location.origin).href;
+        let src = ""; try { src = decodeURIComponent(two ? new URL(href).pathname : new URL(href).searchParams.get("src") || ""); } catch (_) {}
+        const name = (two ? a.getAttribute("data-name") : a.getAttribute("download")) || src.split("?")[0].split("/").pop() || "";
+        if (two && names.has(name)) continue;   // 线路一已经有这张，不下两遍
         // 核对：图的文件名或地址里要有这一单的订单号，对不上的图不下载
         if (order.no && !name.includes(order.no) && !src.includes(order.no)) { out.mismatched.push(`${order.no}：${name || "（无文件名）"}`); continue; }
+        names.add(name);
         if (out.files.some(f => f.url === href)) continue;
         out.files.push({ order: order.no || order.id, url: href, name: name || `${order.id}.png` });
       }
