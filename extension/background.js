@@ -1074,7 +1074,8 @@ async function exportWatchExcel(date, plans) {
     if (!byGroup.has(p.group)) byGroup.set(p.group, []);
     byGroup.get(p.group).push({ number: p.number, qty: Number.isFinite(p.qty) ? p.qty : 0 });
   }
-  const groups = [...byGroup.entries()].map(([key, files]) => ({ label: displayRange(key, files), qty: files.reduce((n, f) => n + f.qty, 0) }));
+  const { excelExact } = await chrome.storage.local.get("excelExact");
+  const groups = [...byGroup.entries()].map(([key, files]) => ({ label: displayRange(key, files) + (excelExact ? exactNumbers(displayRange(key, files), files) : ""), qty: files.reduce((n, f) => n + f.qty, 0) }));
   const total = groups.reduce((n, g) => n + g.qty, 0);
   const bytes = makeWorkbookBytes(groups, total, date);
   let bin = ""; for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));

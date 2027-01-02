@@ -1,5 +1,11 @@
 // 生成“ONT件数记录表”Excel（.xlsx）。弹窗的“导出Excel”和后台“盯新计划”自动导出都用它。
 // makeWorkbookBytes(groups, total, date)：groups = [{ label: "八组1-3", qty: 120 }]，返回 xlsx 文件内容（Uint8Array）。
+// 组名写成“红组1-5”而中间有跳号时，返回“（1、3、5）”；连续的、本来就逐个写出来的返回空。
+function exactNumbers(label, files) {
+  const nums = [...new Set(files.map(f => f.number).filter(Number.isFinite))].sort((a,b)=>a-b);
+  if (nums.length < 2 || !label.endsWith(`${nums[0]}-${nums.at(-1)}`)) return "";
+  return nums.at(-1) - nums[0] + 1 === nums.length ? "" : `（${nums.join("、")}）`;
+}
 function xmlEscape(value) {
   return String(value).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
 }

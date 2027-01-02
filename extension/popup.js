@@ -16,7 +16,7 @@ const shortTitle = title => String(title || "").replace(/^【[^】]*】\s*/, "")
 function selectedGroups() {
   return groupData.map(group => {
     const files = group.files.filter(file => $("groups").querySelector(`[data-file-id="${CSS.escape(file.id)}"]`)?.checked);
-    return { label: displayRange(group.key, files), qty: files.reduce((s,f)=>s+f.qty,0), count:files.length };
+    return { label: displayRange(group.key, files), exact: exactNumbers(displayRange(group.key, files), files), qty: files.reduce((s,f)=>s+f.qty,0), count:files.length };
   }).filter(group => group.count > 0);
 }
 
@@ -1244,10 +1244,12 @@ $("moreMenu").addEventListener("click", () => { $("moreMenu").hidden = true; });
 document.addEventListener("click", event => { if (!event.target.closest(".menu-wrap")) $("moreMenu").hidden = true; });
 
 // Excel 生成在 xlsx.js（弹窗和后台“盯新计划”共用）
+chrome.storage.local.get("excelExact").then(s=>{ $("excelExact").checked=!!s.excelExact; });
+$("excelExact").addEventListener("change",()=>chrome.storage.local.set({excelExact:$("excelExact").checked}));
 $("export").addEventListener("click",()=>{
   const groups=selectedGroups(); const total=groups.reduce((s,g)=>s+g.qty,0);
   if (!groups.length) return;
-  const blob=new Blob([makeWorkbookBytes(groups,total,selectedDate)],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}); const url=URL.createObjectURL(blob);
+  const blob=new Blob([makeWorkbookBytes($("excelExact").checked ? groups.map(g=>({...g,label:g.label+g.exact})) : groups,total,selectedDate)],{type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}); const url=URL.createObjectURL(blob);
   const a=document.createElement("a"); a.href=url; a.download=`生产计划件数_${selectedDate}.xlsx`; document.body.append(a); a.click(); a.remove();
   setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
